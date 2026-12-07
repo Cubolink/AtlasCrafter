@@ -69,7 +69,11 @@ Edits save to the database. A subsequent job writes the generated `.conf` and up
 
 The worker executes the queue independently of the browser. Keep it running even if you close the panel. Default concurrency is one job at a time.
 
-Permitted users can cancel queued jobs. Running-job cancellation and scheduled execution are not implemented. Job detail shows status, operation, command output, timestamps, and exit code; the job overview also shows elapsed times.
+Users who can trigger a Render can cancel its queued jobs and stop its running jobs. **Stop render** is available on **Panel Settings → Render Jobs** (for users with panel access) and the job detail page. Staff inspection access alone does not grant permission to stop a job.
+
+A stop request changes the status to **Stopping** while the worker asks BlueMap to shut down. On Linux, BlueMap has up to 30 seconds to save before forced termination. The job remains active until shutdown and rebuild cleanup finish, then becomes **Canceled**. An ordinary update keeps output already written; a stopped rebuild restores the previous output. This is a stop, not a resumable pause.
+
+Renders have no runtime limit by default. An explicitly configured positive `BLUEMAP_RENDER_TIMEOUT_SECONDS` still applies. Job detail updates status and captured output automatically while a job is active. Output is retained after failure, timeout, or a stop. The job overview also shows elapsed times. Scheduled execution is not implemented.
 
 A rebuild may make the map unavailable while it runs. Restoring old output after failure does not undo saved Render settings.
 

@@ -199,6 +199,100 @@ class RenderViewerStateTests(TestCase):
         job.refresh_from_db()
         self.assertEqual(job.status, RenderJob.Status.QUEUED)
 
+    def test_project_administrator_can_request_stop_and_only_worker_finishes_job(self):
+        user = User.objects.create_user(username="project-admin")
+        ProjectMembership.objects.create(
+            user=user, project=self.project, role=ProjectMembership.Role.PROJECT_ADMINISTRATOR,
+        )
+        self.client.force_login(user)
+        job = RenderJob.objects.create(render=self.render, status=RenderJob.Status.RUNNING)
+        detail_url = reverse("render_job_detail", args=[job.pk])
+        stop_url = reverse("stop_render_job", args=[job.pk])
+
+        self.assertContains(self.client.get(detail_url), stop_url)
+        response = self.client.post(stop_url)
+        self.assertRedirects(response, detail_url)
+        job.refresh_from_db()
+        self.assertEqual(job.status, RenderJob.Status.STOPPING)
+        self.assertIsNone(job.finished_at)
+        self.assertTrue(job.log_chunks.filter(content="Stop requested by project-admin.").exists())
+
+    def test_stop_endpoint_requires_post_and_csrf(self):
+        job = RenderJob.objects.create(render=self.render, status=RenderJob.Status.RUNNING)
+        url = reverse("stop_render_job", args=[job.pk])
+        self.assertEqual(self.client.get(url).status_code, 405)
+        csrf_client = Client(HTTP_HOST="localhost", enforce_csrf_checks=True)
+        csrf_client.force_login(self.user)
+        self.assertEqual(csrf_client.post(url).status_code, 403)
+        job.refresh_from_db()
+        self.assertEqual(job.status, RenderJob.Status.RUNNING)
+
+    def test_viewer_and_staff_without_trigger_permission_cannot_stop(self):
+        for staff in (False, True):
+            with self.subTest(staff=staff):
+                user = User.objects.create_user(username=f"viewer-{staff}", is_staff=staff)
+                ProjectMembership.objects.create(
+                    user=user, project=self.project, role=ProjectMembership.Role.PROJECT_USER,
+                )
+                self.client.force_login(user)
+                job = RenderJob.objects.create(render=self.render, status=RenderJob.Status.RUNNING)
+                detail = self.client.get(reverse("render_job_detail", args=[job.pk]))
+                self.assertNotContains(detail, "Stop render")
+                response = self.client.post(reverse("stop_render_job", args=[job.pk]))
+                self.assertEqual(response.status_code, 403)
+                job.refresh_from_db()
+                self.assertEqual(job.status, RenderJob.Status.RUNNING)
+
+    def test_other_project_member_cannot_read_logs_or_stop_job(self):
+        user = User.objects.create_user(username="outsider")
+        other_project = Project.objects.create(name="Other project")
+        ProjectMembership.objects.create(
+            user=user, project=other_project, role=ProjectMembership.Role.PROJECT_ADMINISTRATOR,
+        )
+        self.client.force_login(user)
+        job = RenderJob.objects.create(render=self.render, status=RenderJob.Status.RUNNING)
+        self.assertEqual(self.client.post(reverse("stop_render_job", args=[job.pk])).status_code, 404)
+        self.assertEqual(self.client.get(reverse("render_job_status", args=[job.pk])).status_code, 404)
+
+    def test_stop_is_idempotent_and_does_not_change_finished_or_queued_jobs(self):
+        for status in (RenderJob.Status.QUEUED, RenderJob.Status.STOPPING,
+                       RenderJob.Status.SUCCEEDED, RenderJob.Status.FAILED, RenderJob.Status.CANCELED):
+            with self.subTest(status=status):
+                job = RenderJob.objects.create(render=self.render, status=status)
+                self.client.post(reverse("stop_render_job", args=[job.pk]))
+                job.refresh_from_db()
+                self.assertEqual(job.status, status)
+                self.assertFalse(job.log_chunks.exists())
+
+    def test_stopping_job_is_active_and_stop_button_is_only_on_requested_pages(self):
+        job = RenderJob.objects.create(render=self.render, status=RenderJob.Status.STOPPING)
+        status = self.client.get(reverse("render_status", args=[self.render.pk])).json()
+        self.assertTrue(status["has_active_job"])
+        self.assertEqual(status["job"]["status"], "stopping")
+        page = self.client.get(reverse("render_viewer", args=[self.render.pk]))
+        self.assertContains(page, "Render in progress")
+        self.assertNotContains(page, reverse("stop_render_job", args=[job.pk]))
+
+    def test_job_status_pages_new_logs_and_exposes_stop_permissions(self):
+        job = RenderJob.objects.create(render=self.render, status=RenderJob.Status.RUNNING)
+        old = RenderLogChunk.objects.create(job=job, stream="stdout", content="old")
+        RenderLogChunk.objects.bulk_create([
+            RenderLogChunk(job=job, stream="stdout", content=f"line {i}") for i in range(102)
+        ])
+        url = reverse("render_job_status", args=[job.pk])
+        response = self.client.get(url, {"after": old.pk})
+        data = response.json()
+        self.assertEqual(response["Cache-Control"], "no-store")
+        self.assertTrue(data["active"])
+        self.assertTrue(data["can_stop"])
+        self.assertTrue(data["has_more_logs"])
+        self.assertEqual(len(data["logs"]), 100)
+        self.assertEqual(data["logs"][0]["content"], "line 0")
+        data = self.client.get(url, {"after": data["logs"][-1]["id"]}).json()
+        self.assertFalse(data["has_more_logs"])
+        self.assertEqual(len(data["logs"]), 2)
+        self.assertEqual(self.client.get(url, {"after": "invalid"}).status_code, 400)
+
     def test_render_page_links_to_config_preview_for_admin(self):
         BlueMapProfile.objects.create(name="Default", slug="default")
 

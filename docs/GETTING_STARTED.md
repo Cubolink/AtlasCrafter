@@ -149,7 +149,7 @@ The app loads `.env` automatically. Existing process environment values take pre
 | `BLUEMAP_CONFIG_DIR` | Generated configs; `data/bluemap/config`. |
 | `BLUEMAP_WEBROOT_DIR` | Generated viewer/map output; `data/bluemap/web`. |
 | `BLUEMAP_TMP_DIR` | Java/BlueMap temporary files; `data/tmp`. |
-| `BLUEMAP_RENDER_TIMEOUT_SECONDS` | Subprocess timeout; `3600`. Increase for large renders when needed. |
+| `BLUEMAP_RENDER_TIMEOUT_SECONDS` | Total render runtime limit in seconds; `0` (unlimited) by default. Positive values enable a limit. |
 | `BLUEMAP_RENDER_WORKER_CONCURRENCY` | Worker job concurrency; `1`. |
 | `BLUEMAP_RENDER_WORKER_POLL_SECONDS` | Queue polling interval; `5`. |
 | `DATABASE_URL` | PostgreSQL or SQLite URL. When absent, native setup uses `db.sqlite3`. Compose supplies PostgreSQL by default. |
@@ -179,6 +179,7 @@ Normal map configuration is managed through the UI. Raw preview is read-only. Av
 | Job stays queued | `renderworker` must be running with the same database and paths as the web process. |
 | CLI not found / Java fails | Check the CLI path, mounted filename, Java executable, and CLI release's Java requirement. Open the job logs. |
 | First job requests resources | Review `core.conf` as described above, then trigger the Render again. |
+| Large initial render times out | Set `BLUEMAP_RENDER_TIMEOUT_SECONDS=0` in the deployment `.env` and recreate `web` and `renderworker` so they receive the new value. Existing positive overrides remain effective after upgrading. |
 | No worlds after scanning | Check the source root and read permissions. Each world needs `level.dat`. |
 | Project has no available worlds | A superadministrator must make folders visible to the Project. Then explicitly create an Atlas. |
 | Terrain rendering is blocked | Check whether the source is archived or `level.dat` is missing. Restore it in Minecraft Sources once valid. |

@@ -22,6 +22,12 @@ module.exports = {
     "./bluemap_configs/**/*.py",
   ],
   safelist: [
+    "status-queued",
+    "status-running",
+    "status-stopping",
+    "status-succeeded",
+    "status-failed",
+    "status-canceled",
     "marker-workspace-toast",
     "marker-workspace-toast-success",
     "marker-workspace-toast-warning",

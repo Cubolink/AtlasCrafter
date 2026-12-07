@@ -37,6 +37,7 @@
             <th>Requested By</th>
             <th class="text-right">Elapsed</th>
             <th>Started</th>
+            <th>Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -56,10 +57,23 @@
               </td>
               <td class="text-right tabular-nums">{{ job.elapsed_label }}</td>
               <td>{{ job.started_at|default:job.created_at|date:"Y-m-d H:i" }}</td>
+              <td>
+                {% if job.can_stop %}
+                  <form method="post" action="{% url 'stop_render_job' job.id %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="next" value="panel_jobs">
+                    <button class="action-danger" type="submit">{% icon "square" %} Stop render</button>
+                  </form>
+                {% elif job.status == "stopping" %}
+                  <span class="muted">Waiting for shutdown</span>
+                {% else %}
+                  <span class="muted">-</span>
+                {% endif %}
+              </td>
             </tr>
           {% empty %}
             <tr>
-              <td colspan="8">{% icon "circle-check" %} No queued or running jobs.</td>
+              <td colspan="9">{% icon "circle-check" %} No queued, running, or stopping jobs.</td>
             </tr>
           {% endfor %}
         </tbody>

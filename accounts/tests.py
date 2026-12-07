@@ -183,6 +183,23 @@ class PanelSettingsTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, f"Render Job #{job.id}")
 
+    def test_panel_stop_button_requires_render_trigger_permission(self):
+        render = self.create_render()
+        job = RenderJob.objects.create(render=render, status=RenderJob.Status.RUNNING)
+        stop_url = reverse("stop_render_job", args=[job.pk])
+        self.assertNotContains(self.client.get(reverse("panel_jobs")), stop_url)
+        ProjectMembership.objects.create(
+            user=self.admin, project=render.project, role=ProjectMembership.Role.PROJECT_ADMINISTRATOR,
+        )
+        self.assertContains(self.client.get(reverse("panel_jobs")), stop_url)
+        response = self.client.post(stop_url, {"next": "panel_jobs"})
+        self.assertRedirects(response, reverse("panel_jobs"))
+        page = self.client.get(reverse("panel_jobs"))
+        self.assertContains(page, "Waiting for shutdown")
+        self.assertNotContains(page, stop_url)
+        self.assertEqual([item.pk for item in page.context["active_jobs"]], [job.pk])
+        self.assertEqual(page.context["finished_jobs"], [])
+
     def test_non_staff_user_cannot_access_panel_jobs(self):
         self.client.force_login(self.user)
 

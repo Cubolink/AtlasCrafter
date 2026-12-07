@@ -21,6 +21,7 @@ from projects.models import Render
 from projects.markers import build_marker_snapshot
 from projects.world_discovery import detect_server_minecraft_version, world_folder_exists
 from .models import RenderJob, RenderLogChunk
+from .processes import run_bluemap_process
 
 
 class RenderConfigurationError(RuntimeError):
@@ -30,7 +31,10 @@ class RenderConfigurationError(RuntimeError):
 ACTIVE_RENDER_STATUSES = [
     RenderJob.Status.QUEUED,
     RenderJob.Status.RUNNING,
+    RenderJob.Status.STOPPING,
 ]
+
+RUNNING_RENDER_STATUSES = [RenderJob.Status.RUNNING, RenderJob.Status.STOPPING]
 
 
 def user_can_trigger_render(user, render: Render) -> bool:
@@ -319,6 +323,22 @@ def cancel_queued_render_job(job: RenderJob, user=None) -> bool:
         return True
 
 
+def request_render_job_stop(job: RenderJob, user) -> bool:
+    if not user_can_trigger_render(user, job.render):
+        raise PermissionDenied("You do not have permission to stop this Render job.")
+
+    with transaction.atomic():
+        changed = RenderJob.objects.filter(pk=job.pk, status=RenderJob.Status.RUNNING).update(
+            status=RenderJob.Status.STOPPING,
+            updated_at=timezone.now(),
+        )
+        if changed:
+            RenderLogChunk.objects.create(
+                job=job, stream="stderr", content=f"Stop requested by {user.get_username()}."
+            )
+    return bool(changed)
+
+
 def enqueue_render(
     render: Render,
     requested_by=None,
@@ -348,7 +368,7 @@ def enqueue_render(
             render=render,
             status__in=ACTIVE_RENDER_STATUSES,
         ).exists():
-            raise RenderConfigurationError("This Render already has a queued or running job.")
+            raise RenderConfigurationError("This Render already has a queued, running, or stopping job.")
         job = RenderJob.objects.create(
             render=render,
             requested_by=requested_by,
@@ -365,11 +385,11 @@ def run_render(render: Render, requested_by=None) -> RenderJob:
 
 def claim_next_queued_job(max_running: int | None = None) -> RenderJob | None:
     max_running = max_running or settings.BLUEMAP_RENDER_WORKER_CONCURRENCY
-    if RenderJob.objects.filter(status=RenderJob.Status.RUNNING).count() >= max_running:
+    if RenderJob.objects.filter(status__in=RUNNING_RENDER_STATUSES).count() >= max_running:
         return None
 
     with transaction.atomic():
-        if RenderJob.objects.filter(status=RenderJob.Status.RUNNING).count() >= max_running:
+        if RenderJob.objects.filter(status__in=RUNNING_RENDER_STATUSES).count() >= max_running:
             return None
 
         job = (
@@ -393,11 +413,17 @@ def claim_next_queued_job(max_running: int | None = None) -> RenderJob | None:
 
 
 def execute_render_job(job: RenderJob) -> RenderJob:
+    job.refresh_from_db()
+    if job.status not in ACTIVE_RENDER_STATUSES:
+        return job
     render = job.render
     command = []
     rebuild_paths = []
     marker_snapshot = None
     try:
+        if job.status == RenderJob.Status.STOPPING:
+            job.status = RenderJob.Status.CANCELED
+            return job
         if (
             job.operation != RenderJob.Operation.MARKERS
             and not render_world_folder_is_available(render)
@@ -426,33 +452,29 @@ def execute_render_job(job: RenderJob) -> RenderJob:
         process_env["TMP"] = str(settings.BLUEMAP_TMP_DIR)
         process_env["TEMP"] = str(settings.BLUEMAP_TMP_DIR)
         job.command = command
+        job.started_at = job.started_at or timezone.now()
+        # A stop may arrive after claiming the job, while its config is being prepared.
+        if not RenderJob.objects.filter(
+            pk=job.pk, status__in=[RenderJob.Status.QUEUED, RenderJob.Status.RUNNING]
+        ).update(
+            command=command, status=RenderJob.Status.RUNNING,
+            started_at=job.started_at, updated_at=timezone.now(),
+        ):
+            job.status = RenderJob.Status.CANCELED
+            return job
         job.status = RenderJob.Status.RUNNING
-        job.started_at = timezone.now()
-        job.save(update_fields=["command", "status", "started_at", "updated_at"])
 
         if job.operation == RenderJob.Operation.REBUILD:
             rebuild_paths = stage_render_output_rebuild(render, job)
 
-        result = subprocess.run(
-            command,
-            cwd=Path(settings.BLUEMAP_CONFIG_DIR),
-            capture_output=True,
-            text=True,
-            env=process_env,
-            timeout=settings.BLUEMAP_RENDER_TIMEOUT_SECONDS,
-            check=False,
-        )
-        if result.stdout:
-            RenderLogChunk.objects.create(job=job, stream="stdout", content=result.stdout)
-        if result.stderr:
-            RenderLogChunk.objects.create(job=job, stream="stderr", content=result.stderr)
+        result = run_bluemap_process(job, command, process_env)
 
         job.exit_code = result.returncode
-        job.status = (
-            RenderJob.Status.SUCCEEDED
-            if result.returncode == 0
-            else RenderJob.Status.FAILED
-        )
+        if result.stopped:
+            job.status = RenderJob.Status.CANCELED
+            RenderLogChunk.objects.create(job=job, stream="stderr", content="Render job stopped.")
+        else:
+            job.status = RenderJob.Status.SUCCEEDED if result.returncode == 0 else RenderJob.Status.FAILED
     except FileNotFoundError as exc:
         job.status = RenderJob.Status.FAILED
         job.exit_code = None

@@ -12,6 +12,7 @@ from django.views.decorators.http import require_POST
 from accounts.models import ProjectMembership
 from renders.models import RenderJob
 from renders.services import (
+    ACTIVE_RENDER_STATUSES,
     RenderConfigurationError,
     enqueue_render,
     has_active_render_job,
@@ -246,7 +247,7 @@ def edit_project(request, project_id: int):
 def archive_project(request, project_id: int):
     project = get_object_or_404(Project, id=project_id)
     if project_has_active_jobs(project):
-        messages.error(request, "This Project has queued or running render jobs and cannot be archived yet.")
+        messages.error(request, "This Project has queued, running, or stopping render jobs and cannot be archived yet.")
         return redirect("manage_projects")
 
     project.is_active = False
@@ -676,7 +677,7 @@ def marker_workspace_context(render_obj, marker_editor) -> dict:
         "render": render_obj,
         "marker_state": build_marker_management_state(render_obj),
         "active_job": render_obj.jobs.filter(
-            status__in=[RenderJob.Status.QUEUED, RenderJob.Status.RUNNING]
+            status__in=ACTIVE_RENDER_STATUSES
         ).first(),
         "latest_marker_job": render_obj.jobs.filter(
             operation=RenderJob.Operation.MARKERS
@@ -842,7 +843,7 @@ def queue_marker_publication(request, render_obj, *, notify=True) -> dict:
         result = {
             "job": None,
             "level": "warning",
-            "message": "This Render already has a queued or running job. Publish Markers was not queued.",
+            "message": "This Render already has a queued, running, or stopping job. Publish Markers was not queued.",
         }
         if notify:
             messages.warning(request, result["message"])
@@ -1068,7 +1069,7 @@ def archive_render(request, render_id: int):
         raise PermissionDenied("You do not have permission to archive this Render.")
 
     if render_has_active_jobs(render_obj):
-        messages.error(request, "This Render has a queued or running job and cannot be archived yet.")
+        messages.error(request, "This Render has a queued, running, or stopping job and cannot be archived yet.")
         return redirect("atlas_detail", atlas_id=render_obj.atlas_id)
 
     display_name = render_obj.display_name
@@ -1161,7 +1162,7 @@ def archive_atlas(request, atlas_id: int):
         raise PermissionDenied("You do not have permission to archive this Atlas.")
 
     if atlas_has_active_jobs(atlas):
-        messages.error(request, "This Atlas has queued or running render jobs and cannot be archived yet.")
+        messages.error(request, "This Atlas has queued, running, or stopping render jobs and cannot be archived yet.")
         return redirect("atlas_detail", atlas_id=atlas.id)
 
     project = atlas.project
@@ -1213,19 +1214,19 @@ def remove_project_membership(request, slug: str, membership_id: int):
 
 def render_has_active_jobs(render_obj: Render) -> bool:
     return render_obj.jobs.filter(
-        status__in=[RenderJob.Status.QUEUED, RenderJob.Status.RUNNING],
+        status__in=ACTIVE_RENDER_STATUSES,
     ).exists()
 
 
 def atlas_has_active_jobs(atlas: Atlas) -> bool:
     return RenderJob.objects.filter(
         render__atlas=atlas,
-        status__in=[RenderJob.Status.QUEUED, RenderJob.Status.RUNNING],
+        status__in=ACTIVE_RENDER_STATUSES,
     ).exists()
 
 
 def project_has_active_jobs(project: Project) -> bool:
     return RenderJob.objects.filter(
         render__atlas__project=project,
-        status__in=[RenderJob.Status.QUEUED, RenderJob.Status.RUNNING],
+        status__in=ACTIVE_RENDER_STATUSES,
     ).exists()

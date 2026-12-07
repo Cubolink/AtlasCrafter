@@ -44,7 +44,7 @@ Staff-visible unless noted. Superuser status is still required for global Projec
 | `POST` | `/settings/projects/create/` | `create_project` | Create Project and assign visible World Folders. |
 | `GET` | `/settings/projects/<project_id>/edit/` | `edit_project` | Project edit form. |
 | `POST` | `/settings/projects/<project_id>/edit/` | `edit_project` | Save Project fields, active state, and visible World Folders. |
-| `POST` | `/settings/projects/<project_id>/archive/` | `archive_project` | Archive Project if no queued/running jobs exist. |
+| `POST` | `/settings/projects/<project_id>/archive/` | `archive_project` | Archive Project if no queued/running/stopping jobs exist. |
 
 ## World Folder Management
 
@@ -75,13 +75,13 @@ Project Administrators for the Project and superusers can use these routes. Proj
 | `GET` | `/projects/<slug>/atlases/archived/` | `archived_atlases` | Admin-only list of archived Atlases in a Project. |
 | `GET` | `/atlases/<atlas_id>/edit/` | `edit_atlas` | Edit active Atlas metadata. |
 | `POST` | `/atlases/<atlas_id>/edit/` | `edit_atlas` | Save active Atlas metadata. |
-| `POST` | `/atlases/<atlas_id>/archive/` | `archive_atlas` | Archive Atlas if no queued/running jobs exist. |
+| `POST` | `/atlases/<atlas_id>/archive/` | `archive_atlas` | Archive Atlas if no queued/running/stopping jobs exist. |
 | `POST` | `/atlases/<atlas_id>/restore/` | `restore_atlas` | Restore archived Atlas. |
 | `POST` | `/atlases/<atlas_id>/renders/create/` | `create_render` | Create Render under an active Atlas. |
 | `GET` | `/atlases/<atlas_id>/renders/archived/` | `archived_renders` | Admin-only list of archived Renders for an active Atlas. |
 | `GET` | `/renders/<render_id>/edit/` | `edit_render` | Edit active Render config fields. |
 | `POST` | `/renders/<render_id>/edit/` | `edit_render` | Save active Render config fields. |
-| `POST` | `/renders/<render_id>/archive/` | `archive_render` | Archive Render if no queued/running job exists. |
+| `POST` | `/renders/<render_id>/archive/` | `archive_render` | Archive Render if no queued/running/stopping job exists. |
 | `POST` | `/renders/<render_id>/restore/` | `restore_render` | Restore archived Render. |
 | `POST` | `/projects/<slug>/users/add/` | `add_project_user` | Project Admin or superuser adds an existing user as Project User. |
 | `POST` | `/projects/<slug>/memberships/<membership_id>/remove/` | `remove_project_membership` | Remove Project User membership. |
@@ -105,6 +105,8 @@ Project Administrators for the Project and superusers can use these routes. Proj
 | `GET` | `/renders/<render_id>/status/` | `render_status` | JSON status endpoint used by polling while a job is active. |
 | `GET` | `/jobs/<job_id>/` | `render_job_detail` | Render job detail and logs. Staff can inspect all job details; Project members are scoped by Project membership. |
 | `POST` | `/jobs/<job_id>/cancel/` | `cancel_render_job` | Cancel queued job when permitted. |
+| `POST` | `/jobs/<job_id>/stop/` | `stop_render_job` | Request worker shutdown of a running job. Requires the same Project permission as triggering a Render. |
+| `GET` | `/jobs/<job_id>/status/?after=<log_id>` | `render_job_status` | Job status and up to 100 new log chunks, scoped to job inspection access. `has_more_logs` indicates remaining chunks. |
 | `GET` | `/renders/<render_id>/assets/<path>` | `protected_render_asset` | Authenticated BlueMap asset route. Scopes viewer settings to the requested Render. |
 
 ## JSON: Render Status
@@ -126,4 +128,4 @@ Project Administrators for the Project and superusers can use these routes. Proj
 }
 ```
 
-When no jobs exist, `job` is `null`. When no job is queued or running, `has_active_job` is `false` and `job` is the latest job if one exists.
+When no jobs exist, `job` is `null`. Queued, running, and stopping jobs are active. When none is active, `has_active_job` is `false` and `job` is the latest job if one exists.

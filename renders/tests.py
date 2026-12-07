@@ -1,7 +1,11 @@
 from tempfile import TemporaryDirectory
 from pathlib import Path
+import subprocess
+import sys
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
 
 from bluemap_configs.models import BlueMapProfile
@@ -13,7 +17,8 @@ from projects.models import (
     Render,
     WorldFolder,
 )
-from .models import RenderJob
+from .models import RenderJob, RenderLogChunk
+from .processes import RenderProcessResult, run_bluemap_process, signal_render_process
 from .services import (
     RenderConfigurationError,
     build_command,
@@ -23,6 +28,7 @@ from .services import (
     execute_render_job,
     get_or_create_render_config,
     run_render,
+    request_render_job_stop,
 )
 
 
@@ -259,8 +265,8 @@ class RenderRunnerTests(TestCase):
                 BLUEMAP_WEBROOT_DIR=Path(webroot_dir),
                 BLUEMAP_TMP_DIR=Path(config_dir) / "tmp",
             ), patch(
-                "renders.services.subprocess.run",
-                return_value=Mock(returncode=0, stdout="Updated markers", stderr=""),
+                "renders.services.run_bluemap_process",
+                return_value=RenderProcessResult(0),
             ) as run:
                 job = execute_render_job(job)
 
@@ -342,14 +348,14 @@ class RenderRunnerTests(TestCase):
             def complete_rebuild(*args, **kwargs):
                 map_dir.mkdir(parents=True)
                 (map_dir / "new-tile").write_text("new", encoding="utf-8")
-                return Mock(returncode=0, stdout="Rebuilt", stderr="")
+                return RenderProcessResult(0)
 
             with override_settings(
                 BLUEMAP_CLI_PATH="bluemap",
                 BLUEMAP_CONFIG_DIR=Path(config_dir),
                 BLUEMAP_WEBROOT_DIR=webroot,
                 BLUEMAP_TMP_DIR=Path(config_dir) / "tmp",
-            ), patch("renders.services.subprocess.run", side_effect=complete_rebuild):
+            ), patch("renders.services.run_bluemap_process", side_effect=complete_rebuild):
                 job = execute_render_job(job)
 
             self.assertEqual(job.status, RenderJob.Status.SUCCEEDED)
@@ -373,14 +379,14 @@ class RenderRunnerTests(TestCase):
             def fail_rebuild(*args, **kwargs):
                 map_dir.mkdir(parents=True)
                 (map_dir / "partial-tile").write_text("partial", encoding="utf-8")
-                return Mock(returncode=1, stdout="", stderr="Render failed")
+                return RenderProcessResult(1)
 
             with override_settings(
                 BLUEMAP_CLI_PATH="bluemap",
                 BLUEMAP_CONFIG_DIR=Path(config_dir),
                 BLUEMAP_WEBROOT_DIR=webroot,
                 BLUEMAP_TMP_DIR=Path(config_dir) / "tmp",
-            ), patch("renders.services.subprocess.run", side_effect=fail_rebuild):
+            ), patch("renders.services.run_bluemap_process", side_effect=fail_rebuild):
                 job = execute_render_job(job)
 
             self.assertEqual(job.status, RenderJob.Status.FAILED)
@@ -410,5 +416,197 @@ class RenderRunnerTests(TestCase):
         job.refresh_from_db()
         self.assertEqual(job.status, RenderJob.Status.RUNNING)
         self.assertIsNotNone(job.started_at)
+
+    def run_python_job(self, script, *, timeout=0, on_log=None):
+        """Exercise the real process runner; the child cannot run for more than 10 seconds."""
+        render = self.create_render()
+        job = RenderJob.objects.create(render=render)
+        create_log = RenderLogChunk.objects.create
+
+        def save_log(**kwargs):
+            chunk = create_log(**kwargs)
+            if on_log:
+                on_log(chunk)
+            return chunk
+
+        with TemporaryDirectory() as root:
+            with override_settings(
+                BLUEMAP_CONFIG_DIR=Path(root) / "config",
+                BLUEMAP_WEBROOT_DIR=Path(root) / "web",
+                BLUEMAP_TMP_DIR=Path(root) / "tmp",
+                BLUEMAP_RENDER_TIMEOUT_SECONDS=timeout,
+            ), patch("renders.services.build_command", return_value=[sys.executable, "-u", "-c", script]), patch(
+                "renders.processes.PROCESS_POLL_SECONDS", 0.02
+            ), patch("renders.processes.STOP_GRACE_SECONDS", 0.1), patch(
+                "renders.processes.RenderLogChunk.objects.create", side_effect=save_log
+            ):
+                execute_render_job(job)
+        job.refresh_from_db()
+        return job
+
+    def test_logs_are_persisted_before_process_exits_with_no_runtime_limit(self):
+        with TemporaryDirectory() as root:
+            release = Path(root) / "release"
+            seen = set()
+
+            def on_log(chunk):
+                seen.add(chunk.stream)
+                if {"stdout", "stderr"} <= seen:
+                    release.touch()
+
+            script = (
+                "import os,time,sys; from pathlib import Path\n"
+                "os.write(1, 'progress: español'.encode('utf-8'))\n"
+                "os.write(2, b'warning without newline')\n"
+                f"release=Path({str(release)!r})\n"
+                "deadline=time.monotonic()+5\n"
+                "while not release.exists() and time.monotonic()<deadline: time.sleep(0.01)\n"
+                "sys.exit(0 if release.exists() else 7)\n"
+            )
+            job = self.run_python_job(script, on_log=on_log)
+
+        self.assertEqual(job.status, RenderJob.Status.SUCCEEDED)
+        self.assertEqual(job.exit_code, 0)
+        self.assertTrue(job.log_chunks.filter(content="progress: español").exists())
+        self.assertTrue(job.log_chunks.filter(content="warning without newline").exists())
+
+    def test_timeout_preserves_stdout_and_stderr(self):
+        job = self.run_python_job(
+            "import os,time; os.write(1,b'rendering region'); os.write(2,b'model warning'); time.sleep(10)",
+            timeout=1,
+        )
+
+        self.assertEqual(job.status, RenderJob.Status.FAILED)
+        self.assertIsNotNone(job.finished_at)
+        self.assertTrue(job.log_chunks.filter(content="rendering region").exists())
+        self.assertTrue(job.log_chunks.filter(content="model warning").exists())
+        self.assertTrue(job.log_chunks.filter(content__contains="timed out after 1 seconds").exists())
+
+    def test_stop_request_terminates_real_running_process_and_keeps_logs(self):
+        user = User.objects.create_user(username="operator", is_superuser=True)
+        requests = []
+
+        def on_log(chunk):
+            if chunk.content == "ready to render" and not requests:
+                requests.append(request_render_job_stop(chunk.job, user))
+
+        job = self.run_python_job(
+            "import os,time; os.write(1,b'ready to render'); time.sleep(10)", on_log=on_log,
+        )
+
+        self.assertEqual(requests, [True])
+        self.assertEqual(job.status, RenderJob.Status.CANCELED)
+        self.assertIsNotNone(job.finished_at)
+        self.assertIsNotNone(job.exit_code)
+        self.assertTrue(job.log_chunks.filter(content="ready to render").exists())
+        self.assertTrue(job.log_chunks.filter(content="Stop requested by operator.").exists())
+        self.assertFalse(request_render_job_stop(job, user))
+
+    def test_stop_during_config_generation_is_not_overwritten_and_does_not_launch(self):
+        from .services import write_render_config
+
+        user = User.objects.create_user(username="operator", is_superuser=True)
+        render = self.create_render()
+        job = RenderJob.objects.create(render=render, status=RenderJob.Status.RUNNING)
+
+        def write_then_stop(*args, **kwargs):
+            result = write_render_config(*args, **kwargs)
+            self.assertTrue(request_render_job_stop(job, user))
+            return result
+
+        with TemporaryDirectory() as root, override_settings(
+            BLUEMAP_CONFIG_DIR=Path(root) / "config", BLUEMAP_WEBROOT_DIR=Path(root) / "web",
+        ), patch("renders.services.write_render_config", side_effect=write_then_stop), patch(
+            "renders.services.run_bluemap_process"
+        ) as run:
+            execute_render_job(job)
+
+        job.refresh_from_db()
+        self.assertEqual(job.status, RenderJob.Status.CANCELED)
+        self.assertIsNotNone(job.finished_at)
+        run.assert_not_called()
+
+    def test_stopping_job_blocks_new_jobs_and_counts_towards_worker_limit(self):
+        render = self.create_render()
+        RenderJob.objects.create(render=render, status=RenderJob.Status.STOPPING)
+        second_render = self.create_render()
+        RenderJob.objects.create(render=second_render)
+
+        self.assertIsNone(claim_next_queued_job(max_running=1))
+        with self.assertRaises(RenderConfigurationError):
+            enqueue_render(render)
+
+    def test_stopped_rebuild_restores_old_output_and_does_not_publish_markers(self):
+        with TemporaryDirectory() as root:
+            render = self.create_render()
+            webroot = Path(root) / "web"
+            map_dir = webroot / "maps" / render.bluemap_map_id.replace("-", "_")
+            map_dir.mkdir(parents=True)
+            (map_dir / "old-tile").write_text("old")
+            job = RenderJob.objects.create(render=render, operation=RenderJob.Operation.REBUILD)
+
+            def stopped_rebuild(*args):
+                map_dir.mkdir(parents=True)
+                (map_dir / "partial-tile").write_text("partial")
+                return RenderProcessResult(-15, stopped=True)
+
+            with override_settings(
+                BLUEMAP_CONFIG_DIR=Path(root) / "config", BLUEMAP_WEBROOT_DIR=webroot,
+                BLUEMAP_TMP_DIR=Path(root) / "tmp",
+            ), patch("renders.services.run_bluemap_process", side_effect=stopped_rebuild):
+                execute_render_job(job)
+
+            self.assertEqual(job.status, RenderJob.Status.CANCELED)
+            self.assertTrue((map_dir / "old-tile").exists())
+            self.assertFalse((map_dir / "partial-tile").exists())
+            self.assertFalse(any((webroot / "maps").glob(".rebuild-job-*")))
+            render.refresh_from_db()
+            self.assertIsNone(render.published_marker_snapshot)
+
+    def test_shutdown_escalates_if_process_ignores_stop_request(self):
+        job = RenderJob.objects.create(render=self.create_render(), status=RenderJob.Status.RUNNING)
+        process = Mock(returncode=None)
+        process.poll.side_effect = lambda: process.returncode
+
+        def wait(timeout=None):
+            if process.returncode is None:
+                raise subprocess.TimeoutExpired("test", timeout)
+            return process.returncode
+
+        process.wait.side_effect = wait
+
+        def launch(*args, **kwargs):
+            RenderJob.objects.filter(pk=job.pk).update(status=RenderJob.Status.STOPPING)
+            return process
+
+        def signal_process(child, *, force=False):
+            if force:
+                child.returncode = -9
+
+        with TemporaryDirectory() as root, override_settings(
+            BLUEMAP_TMP_DIR=Path(root), BLUEMAP_CONFIG_DIR=Path(root), BLUEMAP_RENDER_TIMEOUT_SECONDS=0,
+        ), patch("renders.processes.subprocess.Popen", side_effect=launch), patch(
+            "renders.processes.signal_render_process", side_effect=signal_process
+        ) as signals, patch("renders.processes.STOP_GRACE_SECONDS", 0):
+            result = run_bluemap_process(job, ["test"], {})
+
+        self.assertTrue(result.stopped)
+        self.assertEqual(result.returncode, -9)
+        self.assertFalse(signals.call_args_list[0].kwargs.get("force", False))
+        self.assertTrue(signals.call_args_list[1].kwargs["force"])
+        self.assertTrue(job.log_chunks.filter(content__contains="forcing termination").exists())
+        process.wait.assert_any_call()
+
+    def test_posix_stop_targets_only_the_jobs_process_group(self):
+        posix = SimpleNamespace(name="posix", killpg=Mock())
+        process = Mock(pid=12345)
+        with patch("renders.processes.os", posix), patch(
+            "renders.processes.signal", SimpleNamespace(SIGTERM=15, SIGKILL=9)
+        ):
+            signal_render_process(process)
+            signal_render_process(process, force=True)
+
+        self.assertEqual([call.args for call in posix.killpg.call_args_list], [(12345, 15), (12345, 9)])
+        process.terminate.assert_not_called()
 
 # Create your tests here.

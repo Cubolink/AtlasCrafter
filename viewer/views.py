@@ -11,16 +11,15 @@ from projects.models import Render
 from projects.permissions import can_manage_project
 from renders.models import RenderJob
 from renders.services import (
+    ACTIVE_RENDER_STATUSES,
     cancel_queued_render_job,
     enqueue_render,
     has_active_render_job,
     preview_render_config,
     render_world_folder_is_available,
+    request_render_job_stop,
     user_can_trigger_render,
 )
-
-
-ACTIVE_JOB_STATUSES = [RenderJob.Status.QUEUED, RenderJob.Status.RUNNING]
 
 
 def get_visible_render_or_404(request, render_id: int):
@@ -36,10 +35,14 @@ def get_visible_render_or_404(request, render_id: int):
     return render_obj
 
 
-def get_visible_job_or_404(request, job_id: int):
+def get_visible_job_or_404(request, job_id: int, *, include_logs=True):
+    jobs = RenderJob.objects.select_related(
+        "render__atlas__project", "render__atlas__world_folder", "requested_by",
+    )
+    if include_logs:
+        jobs = jobs.prefetch_related("log_chunks", "artifacts")
     job = get_object_or_404(
-        RenderJob.objects.select_related("render__atlas__project", "render__atlas__world_folder", "requested_by")
-        .prefetch_related("log_chunks", "artifacts"),
+        jobs,
         id=job_id,
     )
     if not (request.user.is_superuser or request.user.is_staff):
@@ -52,7 +55,7 @@ def render_viewer(request, render_id: int):
     render_obj = get_visible_render_or_404(request, render_id)
 
     jobs = render_obj.jobs.prefetch_related("log_chunks").all()[:10]
-    active_job = render_obj.jobs.filter(status__in=ACTIVE_JOB_STATUSES).first()
+    active_job = render_obj.jobs.filter(status__in=ACTIVE_RENDER_STATUSES).first()
     source_available = render_world_folder_is_available(render_obj)
     return render(
         request,
@@ -96,7 +99,7 @@ def trigger_render(request, render_id: int):
         raise PermissionDenied("You do not have permission to trigger this Render.")
 
     if has_active_render_job(render_obj):
-        messages.warning(request, "This Render already has a queued or running job.")
+        messages.warning(request, "This Render already has a queued, running, or stopping job.")
         return redirect("render_viewer", render_id=render_obj.id)
 
     job = enqueue_render(render_obj, requested_by=request.user)
@@ -121,7 +124,7 @@ def rebuild_render(request, render_id: int):
         raise PermissionDenied("You do not have permission to rebuild this Render.")
 
     if has_active_render_job(render_obj):
-        messages.warning(request, "This Render already has a queued or running job.")
+        messages.warning(request, "This Render already has a queued, running, or stopping job.")
         return redirect("render_viewer", render_id=render_obj.id)
 
     job = enqueue_render(
@@ -145,18 +148,63 @@ def rebuild_render(request, render_id: int):
 @login_required
 def render_job_detail(request, job_id: int):
     job = get_visible_job_or_404(request, job_id)
+    log_chunks = list(job.log_chunks.all())
+    can_control_job = user_can_trigger_render(request.user, job.render)
     return render(
         request,
         "viewer/render_job_detail.html",
         {
             "job": job,
             "render": job.render,
-            "can_cancel_job": (
-                job.status == RenderJob.Status.QUEUED
-                and user_can_trigger_render(request.user, job.render)
-            ),
+            "can_control_job": can_control_job,
+            "can_cancel_job": job.status == RenderJob.Status.QUEUED and can_control_job,
+            "can_stop_job": job.status == RenderJob.Status.RUNNING and can_control_job,
+            "job_is_active": job.status in ACTIVE_RENDER_STATUSES,
+            "log_chunks": log_chunks,
+            "last_log_id": max((chunk.pk for chunk in log_chunks), default=0),
         },
     )
+
+
+@login_required
+def render_job_status(request, job_id: int):
+    job = get_visible_job_or_404(request, job_id, include_logs=False)
+    try:
+        after = max(0, int(request.GET.get("after", "0")))
+    except ValueError:
+        return JsonResponse({"error": "Invalid log cursor."}, status=400)
+    chunks = list(job.log_chunks.filter(pk__gt=after).order_by("pk")[:101])
+    can_control_job = user_can_trigger_render(request.user, job.render)
+    response = JsonResponse({
+        "job": {
+            **serialize_job(job),
+            "exit_code": job.exit_code,
+            "started_at": job.started_at.isoformat() if job.started_at else None,
+        },
+        "active": job.status in ACTIVE_RENDER_STATUSES,
+        "can_cancel": can_control_job and job.status == RenderJob.Status.QUEUED,
+        "can_stop": can_control_job and job.status == RenderJob.Status.RUNNING,
+        "has_more_logs": len(chunks) > 100,
+        "logs": [{
+            "id": chunk.pk, "stream": chunk.stream, "content": chunk.content,
+            "created_at": chunk.created_at.isoformat(),
+        } for chunk in chunks[:100]],
+    })
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+@login_required
+@require_POST
+def stop_render_job(request, job_id: int):
+    job = get_visible_job_or_404(request, job_id, include_logs=False)
+    if request_render_job_stop(job, request.user):
+        messages.success(request, f"Stop requested for render job #{job.id}.")
+    else:
+        messages.warning(request, "This job is already stopping or is no longer running.")
+    if request.POST.get("next") == "panel_jobs":
+        return redirect("panel_jobs")
+    return redirect("render_job_detail", job_id=job.id)
 
 
 @login_required
@@ -176,7 +224,7 @@ def cancel_render_job(request, job_id: int):
 @login_required
 def render_status(request, render_id: int):
     render_obj = get_visible_render_or_404(request, render_id)
-    active_job = render_obj.jobs.filter(status__in=ACTIVE_JOB_STATUSES).first()
+    active_job = render_obj.jobs.filter(status__in=ACTIVE_RENDER_STATUSES).first()
     latest_job = render_obj.jobs.first()
     job = active_job or latest_job
 

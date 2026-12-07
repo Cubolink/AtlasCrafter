@@ -10,6 +10,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from renders.models import RenderJob
+from renders.services import ACTIVE_RENDER_STATUSES
 from .forms import AccountProfileForm, PanelUserCreateForm, PanelUserEditForm, ProjectAccessForm
 from .models import ProjectMembership
 
@@ -65,12 +66,19 @@ def panel_jobs(request):
         "requested_by",
     )
     active_jobs = list(jobs.filter(
-        status__in=[RenderJob.Status.QUEUED, RenderJob.Status.RUNNING],
+        status__in=ACTIVE_RENDER_STATUSES,
     ).order_by("created_at"))
     finished_jobs = list(jobs.exclude(
-        status__in=[RenderJob.Status.QUEUED, RenderJob.Status.RUNNING],
+        status__in=ACTIVE_RENDER_STATUSES,
     ).order_by("-finished_at", "-updated_at")[:25])
     add_elapsed_labels(active_jobs, finished_jobs)
+    admin_project_ids = set(ProjectMembership.objects.filter(
+        user=request.user, role=ProjectMembership.Role.PROJECT_ADMINISTRATOR,
+    ).values_list("project_id", flat=True))
+    for job in active_jobs:
+        job.can_stop = job.status == RenderJob.Status.RUNNING and (
+            request.user.is_superuser or job.render.project.pk in admin_project_ids
+        )
 
     return render(
         request,

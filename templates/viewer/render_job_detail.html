@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load icons %}
+{% load icons static %}
 
 {% block title %}Render Job #{{ job.id }} - AtlasCrafter{% endblock %}
 
@@ -17,13 +17,15 @@
     <a class="btn btn-ghost btn-sm" href="{% url 'render_viewer' render.id %}">{% icon "arrow-left" %} Back to Render</a>
   </div>
 
-  <section class="panel">
+  <section class="panel" id="render-job-state"
+    data-status-url="{% url 'render_job_status' job.id %}"
+    data-log-cursor="{{ last_log_id }}" data-active="{{ job_is_active|yesno:'true,false' }}">
     <p class="muted">{{ render.project.name }} / {{ render.atlas.display_name }} / {{ render.display_name }}</p>
     <dl>
       <dt>Operation</dt>
       <dd>{{ job.get_operation_display }}</dd>
       <dt>Status</dt>
-      <dd><span class="status-{{ job.status }}">{{ job.get_status_display }}</span></dd>
+      <dd><span id="job-status" class="status-{{ job.status }}">{{ job.get_status_display }}</span></dd>
       <dt>Requested by</dt>
       <dd>
         {% if job.requested_by %}
@@ -35,11 +37,11 @@
       <dt>Created</dt>
       <dd>{{ job.created_at }}</dd>
       <dt>Started</dt>
-      <dd>{{ job.started_at|default:"-" }}</dd>
+      <dd id="job-started">{{ job.started_at|default:"-" }}</dd>
       <dt>Finished</dt>
-      <dd>{{ job.finished_at|default:"-" }}</dd>
+      <dd id="job-finished">{{ job.finished_at|default:"-" }}</dd>
       <dt>Exit code</dt>
-      <dd>{{ job.exit_code|default:"-" }}</dd>
+      <dd id="job-exit-code">{{ job.exit_code|default_if_none:"-" }}</dd>
     </dl>
 
     {% if job.command %}
@@ -47,25 +49,33 @@
       <pre>{{ job.command|join:" " }}</pre>
     {% endif %}
 
-    {% if can_cancel_job %}
-      <form method="post" action="{% url 'cancel_render_job' job.id %}">
+    {% if can_control_job %}
+      <form id="cancel-job-form" method="post" action="{% url 'cancel_render_job' job.id %}" {% if not can_cancel_job %}hidden{% endif %}>
         {% csrf_token %}
         <button class="action-danger" type="submit">{% icon "circle-x" %} Cancel queued job</button>
       </form>
+      <form id="stop-job-form" method="post" action="{% url 'stop_render_job' job.id %}" {% if not can_stop_job %}hidden{% endif %}>
+        {% csrf_token %}
+        <button class="action-danger" type="submit">{% icon "square" %} Stop render</button>
+      </form>
     {% endif %}
+    <p id="job-stopping" class="muted" {% if job.status != "stopping" %}hidden{% endif %}>Stop requested. Waiting for BlueMap to shut down.</p>
   </section>
 
   <section class="panel">
     <h2>{% icon "scroll-text" "icon-heading" %}Logs</h2>
-    {% for chunk in job.log_chunks.all %}
+    <div id="job-log-chunks">
+    {% for chunk in log_chunks %}
       <article>
         <strong>{{ chunk.stream }}</strong>
         <span class="muted">{{ chunk.created_at }}</span>
         <pre>{{ chunk.content }}</pre>
       </article>
     {% empty %}
-      <p class="muted flex items-center gap-2">{% icon "file-x" %} No logs captured.</p>
+      <p id="job-no-logs" class="muted flex items-center gap-2">{% icon "file-x" %} No logs captured.</p>
     {% endfor %}
+    </div>
+    <p id="job-log-connection" class="muted" hidden>Live updates interrupted. Retrying...</p>
   </section>
 
   <section class="panel">
@@ -78,4 +88,5 @@
       {% endfor %}
     </ul>
   </section>
+  <script src="{% static 'js/render_job_detail.js' %}" defer></script>
 {% endblock %}
