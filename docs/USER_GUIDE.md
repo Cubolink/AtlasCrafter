@@ -69,11 +69,19 @@ Edits save to the database. A subsequent job writes the generated `.conf` and up
 
 The worker executes the queue independently of the browser. Keep it running even if you close the panel. Default concurrency is one job at a time.
 
-Users who can trigger a Render can cancel its queued jobs and stop its running jobs. **Stop render** is available on **Panel Settings → Render Jobs** (for users with panel access) and the job detail page. Staff inspection access alone does not grant permission to stop a job.
+Users who can trigger a Render can cancel queued jobs and stop, pause, or resume their jobs. These controls are available on **Panel Settings → Render Jobs** (for users with panel access) and the job detail page. Staff inspection access alone does not grant these permissions.
 
-A stop request changes the status to **Stopping** while the worker asks BlueMap to shut down. On Linux, BlueMap has up to 30 seconds to save before forced termination. The job remains active until shutdown and rebuild cleanup finish, then becomes **Canceled**. An ordinary update keeps output already written; a stopped rebuild restores the previous output. This is a stop, not a resumable pause.
+A stop request changes the status to **Stopping** while the worker asks BlueMap to shut down. It is normally noticed within half a second. On Linux, BlueMap has up to 30 seconds to save before forced termination; rebuild cleanup and slow storage can add time before the final **Canceled** status. An ordinary update keeps output already written; a stopped rebuild restores the previous output.
 
-Renders have no runtime limit by default. An explicitly configured positive `BLUEMAP_RENDER_TIMEOUT_SECONDS` still applies. Job detail updates status and captured output automatically while a job is active. Output is retained after failure, timeout, or a stop. The job overview also shows elapsed times. Scheduled execution is not implemented.
+**Pause** changes a running job to **Pausing**, cleanly shuts down BlueMap, and leaves it **Paused** with no renderer consuming CPU or memory. **Resume** queues the same job using its saved command, map configuration, and marker snapshot. BlueMap reloads assets and reuses completed map tiles; some unfinished work can repeat. A paused rebuild retains both its partial new output and the previous map backup. Resume continues without staging or forcing all tiles again. Stop cancels it and restores the previous map.
+
+A paused job reserves its Render, preventing another job or archiving that Render, but frees worker capacity for other Renders. Render edits made while paused apply to a new job; Resume uses the saved settings. The job overview's elapsed time includes time spent paused.
+
+Normal `docker compose stop` and `docker compose down` request this same pause before the worker exits. Running jobs stay paused after the container starts again until you select **Resume**. Queued jobs stay queued and are eligible to run when the worker starts. During worker shutdown, BlueMap gets up to 5 seconds to save before forced termination, leaving time to record the paused state within Docker's 10-second stop limit. This shorter deadline also applies if a manual Stop or Pause is already in progress. Some unfinished work may repeat on Resume if BlueMap cannot save in time. The host's own shutdown deadline may be shorter; force-kills and crashes use interrupted-job recovery as a fallback.
+
+Renders have no runtime limit by default. An explicitly configured positive `BLUEMAP_RENDER_TIMEOUT_SECONDS` applies to each uninterrupted BlueMap invocation. Job detail updates status and captured output automatically while a job is unfinished. Output is retained after failure, timeout, pause, or a stop. Scheduled execution is not implemented.
+
+After an unclean container or worker interruption, the worker recovers jobs whose executions have ended. They become **Failed**, or **Canceled** if a stop was requested. Start a new job to retry; ordinary updates can reuse completed output. Cleanly paused jobs are left paused. Jobs created before ownership tracking require the [one-time recovery procedure](GETTING_STARTED.md#jobs-left-running-after-a-worker-restart).
 
 A rebuild may make the map unavailable while it runs. Restoring old output after failure does not undo saved Render settings.
 

@@ -10,6 +10,8 @@ class RenderJob(models.Model):
     class Status(models.TextChoices):
         QUEUED = "queued", "Queued"
         RUNNING = "running", "Running"
+        PAUSING = "pausing", "Pausing"
+        PAUSED = "paused", "Paused"
         STOPPING = "stopping", "Stopping"
         SUCCEEDED = "succeeded", "Succeeded"
         FAILED = "failed", "Failed"
@@ -29,6 +31,9 @@ class RenderJob(models.Model):
     command = models.JSONField(default=list, blank=True)
     exit_code = models.IntegerField(null=True, blank=True)
     progress = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    execution_token = models.UUIDField(null=True, blank=True, editable=False)
+    rebuild_state = models.JSONField(default=dict, blank=True, editable=False)
+    execution_snapshot = models.JSONField(default=dict, blank=True, editable=False)
     requested_by = models.ForeignKey(
         "auth.User",
         on_delete=models.SET_NULL,

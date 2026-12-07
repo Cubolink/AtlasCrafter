@@ -69,6 +69,8 @@ from viewer.views import (
     render_viewer,
     trigger_render,
     stop_render_job,
+    pause_render_job,
+    resume_render_job_view,
 )
 
 urlpatterns = [
@@ -185,6 +187,8 @@ urlpatterns = [
     path('jobs/<int:job_id>/', render_job_detail, name='render_job_detail'),
     path('jobs/<int:job_id>/status/', render_job_status, name='render_job_status'),
     path('jobs/<int:job_id>/stop/', stop_render_job, name='stop_render_job'),
+    path('jobs/<int:job_id>/pause/', pause_render_job, name='pause_render_job'),
+    path('jobs/<int:job_id>/resume/', resume_render_job_view, name='resume_render_job'),
     path('jobs/<int:job_id>/cancel/', cancel_render_job, name='cancel_render_job'),
     path(
         'renders/<int:render_id>/assets/<path:asset_path>',

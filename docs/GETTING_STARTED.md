@@ -149,7 +149,7 @@ The app loads `.env` automatically. Existing process environment values take pre
 | `BLUEMAP_CONFIG_DIR` | Generated configs; `data/bluemap/config`. |
 | `BLUEMAP_WEBROOT_DIR` | Generated viewer/map output; `data/bluemap/web`. |
 | `BLUEMAP_TMP_DIR` | Java/BlueMap temporary files; `data/tmp`. |
-| `BLUEMAP_RENDER_TIMEOUT_SECONDS` | Total render runtime limit in seconds; `0` (unlimited) by default. Positive values enable a limit. |
+| `BLUEMAP_RENDER_TIMEOUT_SECONDS` | Runtime limit for each uninterrupted BlueMap invocation; `0` (unlimited) by default. Positive values enable a limit. |
 | `BLUEMAP_RENDER_WORKER_CONCURRENCY` | Worker job concurrency; `1`. |
 | `BLUEMAP_RENDER_WORKER_POLL_SECONDS` | Queue polling interval; `5`. |
 | `DATABASE_URL` | PostgreSQL or SQLite URL. When absent, native setup uses `db.sqlite3`. Compose supplies PostgreSQL by default. |
@@ -173,6 +173,31 @@ BlueMap may stop the first job after creating `core.conf`. Open `data/bluemap/co
 Normal map configuration is managed through the UI. Raw preview is read-only. Avoid manually changing panel-generated map files: later jobs regenerate them from database state. Use a dedicated config/output directory instead of sharing another BlueMap installation's generated files.
 
 ## Troubleshooting
+
+### Jobs left running after a worker restart
+
+The database retains job history when containers stop. Normal Docker stops send a shutdown signal to the worker, which stops claiming work and pauses its running jobs. BlueMap gets up to 5 seconds to exit and save state before forced termination, leaving time to record the paused state within Docker's 10-second stop grace period. The Compose worker uses `exec` and an init process to receive shutdown signals. Paused jobs require **Resume** after startup; queued jobs remain eligible to run. Manual Stop and Pause allow BlueMap up to 30 seconds when the worker is not shutting down.
+
+Host shutdown deadlines depend on the operating system and Docker service configuration; Compose does not extend them. A shorter host deadline or slow storage can interrupt finalization, in which case interrupted-job recovery applies.
+
+After a force-kill or crash, workers check execution ownership at startup and while polling. Interrupted jobs become **Failed**, or **Canceled** if a stop was already requested. Live executions and cleanly paused jobs are skipped. Interrupted rebuilds restore their saved output where available. Ordinary updates keep output already written.
+
+Jobs started before ownership tracking need one-time manual recovery because an older live worker cannot be distinguished safely. In the default single-worker Compose deployment, stop the application services, install the updated code, apply migrations, and recover the legacy records before starting the new worker. Leave the database service running:
+
+```sh
+git pull
+docker compose stop web renderworker
+docker compose build web renderworker
+docker compose run --rm --no-deps web python manage.py migrate
+docker compose run --rm --no-deps web python manage.py recoverrenderjobs --include-legacy
+docker compose up -d web renderworker
+```
+
+Use `--job <job_id>` to recover just one job. `--include-legacy` requires **all** older render workers to be stopped. Do not remove `.render-job-locks` from the shared BlueMap config directory while workers or render processes are alive; this directory provides their ownership checks. All workers using the same database and map output must share that config directory too.
+
+Workers started with older code keep their old shutdown behavior until replaced. For this first upgrade, finish or explicitly stop those jobs before replacing the worker when possible. Subsequent normal stops will pause jobs automatically.
+
+### Other problems
 
 | Symptom | Check |
 | :--- | :--- |

@@ -418,6 +418,8 @@
   }
 
   .status-stopping,
+  .status-pausing,
+  .status-paused,
   .status-canceled {
     @apply badge badge-warning badge-outline;
   }

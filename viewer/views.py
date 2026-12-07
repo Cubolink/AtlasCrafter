@@ -12,12 +12,15 @@ from projects.permissions import can_manage_project
 from renders.models import RenderJob
 from renders.services import (
     ACTIVE_RENDER_STATUSES,
+    STOPPABLE_RENDER_STATUSES,
     cancel_queued_render_job,
     enqueue_render,
     has_active_render_job,
     preview_render_config,
     render_world_folder_is_available,
     request_render_job_stop,
+    request_render_job_pause,
+    resume_render_job,
     user_can_trigger_render,
 )
 
@@ -158,7 +161,9 @@ def render_job_detail(request, job_id: int):
             "render": job.render,
             "can_control_job": can_control_job,
             "can_cancel_job": job.status == RenderJob.Status.QUEUED and can_control_job,
-            "can_stop_job": job.status == RenderJob.Status.RUNNING and can_control_job,
+            "can_stop_job": job.status in STOPPABLE_RENDER_STATUSES and can_control_job,
+            "can_pause_job": job.status == RenderJob.Status.RUNNING and can_control_job,
+            "can_resume_job": job.status == RenderJob.Status.PAUSED and can_control_job,
             "job_is_active": job.status in ACTIVE_RENDER_STATUSES,
             "log_chunks": log_chunks,
             "last_log_id": max((chunk.pk for chunk in log_chunks), default=0),
@@ -179,11 +184,14 @@ def render_job_status(request, job_id: int):
         "job": {
             **serialize_job(job),
             "exit_code": job.exit_code,
+            "command": job.command,
             "started_at": job.started_at.isoformat() if job.started_at else None,
         },
         "active": job.status in ACTIVE_RENDER_STATUSES,
         "can_cancel": can_control_job and job.status == RenderJob.Status.QUEUED,
-        "can_stop": can_control_job and job.status == RenderJob.Status.RUNNING,
+        "can_stop": can_control_job and job.status in STOPPABLE_RENDER_STATUSES,
+        "can_pause": can_control_job and job.status == RenderJob.Status.RUNNING,
+        "can_resume": can_control_job and job.status == RenderJob.Status.PAUSED,
         "has_more_logs": len(chunks) > 100,
         "logs": [{
             "id": chunk.pk, "stream": chunk.stream, "content": chunk.content,
@@ -201,10 +209,36 @@ def stop_render_job(request, job_id: int):
     if request_render_job_stop(job, request.user):
         messages.success(request, f"Stop requested for render job #{job.id}.")
     else:
-        messages.warning(request, "This job is already stopping or is no longer running.")
+        messages.warning(request, "This job is already stopping or has finished.")
     if request.POST.get("next") == "panel_jobs":
         return redirect("panel_jobs")
     return redirect("render_job_detail", job_id=job.id)
+
+
+@login_required
+@require_POST
+def pause_render_job(request, job_id: int):
+    job = get_visible_job_or_404(request, job_id, include_logs=False)
+    if request_render_job_pause(job, request.user):
+        messages.success(request, f"Pause requested for render job #{job.pk}.")
+    else:
+        messages.warning(request, "Only running jobs can be paused.")
+    if request.POST.get("next") == "panel_jobs":
+        return redirect("panel_jobs")
+    return redirect("render_job_detail", job_id=job.pk)
+
+
+@login_required
+@require_POST
+def resume_render_job_view(request, job_id: int):
+    job = get_visible_job_or_404(request, job_id, include_logs=False)
+    if resume_render_job(job, request.user):
+        messages.success(request, f"Render job #{job.pk} queued to resume.")
+    else:
+        messages.warning(request, "Only paused jobs can be resumed.")
+    if request.POST.get("next") == "panel_jobs":
+        return redirect("panel_jobs")
+    return redirect("render_job_detail", job_id=job.pk)
 
 
 @login_required

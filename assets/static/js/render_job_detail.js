@@ -23,6 +23,9 @@
       status.className = `status-${data.job.status}`;
       status.textContent = data.job.status_label;
       document.getElementById("job-exit-code").textContent = data.job.exit_code ?? "-";
+      const command = data.job.command || [];
+      document.getElementById("job-command").textContent = command.join(" ");
+      setHidden("job-command-panel", command.length === 0);
       for (const [id, value] of [
         ["job-started", data.job.started_at], ["job-finished", data.job.finished_at],
       ]) {
@@ -30,7 +33,11 @@
       }
       setHidden("cancel-job-form", !data.can_cancel);
       setHidden("stop-job-form", !data.can_stop);
+      setHidden("pause-job-form", !data.can_pause);
+      setHidden("resume-job-form", !data.can_resume);
       setHidden("job-stopping", data.job.status !== "stopping");
+      setHidden("job-pausing", data.job.status !== "pausing");
+      setHidden("job-paused", data.job.status !== "paused");
       for (const chunk of data.logs) {
         const article = document.createElement("article");
         const stream = document.createElement("strong");

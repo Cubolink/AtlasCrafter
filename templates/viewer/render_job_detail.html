@@ -44,12 +44,13 @@
       <dd id="job-exit-code">{{ job.exit_code|default_if_none:"-" }}</dd>
     </dl>
 
-    {% if job.command %}
+    <div id="job-command-panel" {% if not job.command %}hidden{% endif %}>
       <h2>{% icon "terminal" "icon-heading" %}Command</h2>
-      <pre>{{ job.command|join:" " }}</pre>
-    {% endif %}
+      <pre id="job-command">{{ job.command|join:" " }}</pre>
+    </div>
 
     {% if can_control_job %}
+      <div class="flex flex-wrap gap-2">
       <form id="cancel-job-form" method="post" action="{% url 'cancel_render_job' job.id %}" {% if not can_cancel_job %}hidden{% endif %}>
         {% csrf_token %}
         <button class="action-danger" type="submit">{% icon "circle-x" %} Cancel queued job</button>
@@ -58,8 +59,19 @@
         {% csrf_token %}
         <button class="action-danger" type="submit">{% icon "square" %} Stop render</button>
       </form>
+      <form id="pause-job-form" method="post" action="{% url 'pause_render_job' job.id %}" {% if not can_pause_job %}hidden{% endif %}>
+        {% csrf_token %}
+        <button class="btn btn-outline btn-sm" type="submit">{% icon "pause" %} Pause render</button>
+      </form>
+      <form id="resume-job-form" method="post" action="{% url 'resume_render_job' job.id %}" {% if not can_resume_job %}hidden{% endif %}>
+        {% csrf_token %}
+        <button class="btn btn-primary btn-sm" type="submit">{% icon "play" %} Resume render</button>
+      </form>
+      </div>
     {% endif %}
     <p id="job-stopping" class="muted" {% if job.status != "stopping" %}hidden{% endif %}>Stop requested. Waiting for BlueMap to shut down.</p>
+    <p id="job-pausing" class="muted" {% if job.status != "pausing" %}hidden{% endif %}>Pause requested. Waiting for BlueMap to save progress and shut down.</p>
+    <p id="job-paused" class="muted" {% if job.status != "paused" %}hidden{% endif %}>Paused. Resume continues this job using its saved settings and completed tiles. Assets reload and some unfinished work may repeat.</p>
   </section>
 
   <section class="panel">

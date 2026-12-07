@@ -105,7 +105,9 @@ Project Administrators for the Project and superusers can use these routes. Proj
 | `GET` | `/renders/<render_id>/status/` | `render_status` | JSON status endpoint used by polling while a job is active. |
 | `GET` | `/jobs/<job_id>/` | `render_job_detail` | Render job detail and logs. Staff can inspect all job details; Project members are scoped by Project membership. |
 | `POST` | `/jobs/<job_id>/cancel/` | `cancel_render_job` | Cancel queued job when permitted. |
-| `POST` | `/jobs/<job_id>/stop/` | `stop_render_job` | Request worker shutdown of a running job. Requires the same Project permission as triggering a Render. |
+| `POST` | `/jobs/<job_id>/stop/` | `stop_render_job` | Cancel a running, pausing, or paused job. The worker shuts down BlueMap and performs any rebuild cleanup. Requires trigger permission. |
+| `POST` | `/jobs/<job_id>/pause/` | `pause_render_job` | Request a durable pause of a running job, preserving its saved configuration and completed output. Same trigger permission required. |
+| `POST` | `/jobs/<job_id>/resume/` | `resume_render_job` | Queue a paused job to resume. Keeps the same job ID and requires trigger permission. |
 | `GET` | `/jobs/<job_id>/status/?after=<log_id>` | `render_job_status` | Job status and up to 100 new log chunks, scoped to job inspection access. `has_more_logs` indicates remaining chunks. |
 | `GET` | `/renders/<render_id>/assets/<path>` | `protected_render_asset` | Authenticated BlueMap asset route. Scopes viewer settings to the requested Render. |
 
@@ -128,4 +130,4 @@ Project Administrators for the Project and superusers can use these routes. Proj
 }
 ```
 
-When no jobs exist, `job` is `null`. Queued, running, and stopping jobs are active. When none is active, `has_active_job` is `false` and `job` is the latest job if one exists.
+When no jobs exist, `job` is `null`. Queued, running, stopping, pausing, and paused jobs are unfinished and set `has_active_job` to `true`. Paused jobs reserve their Render without occupying worker capacity. When none is unfinished, `has_active_job` is `false` and `job` is the latest job if one exists.

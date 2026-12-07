@@ -200,6 +200,26 @@ class PanelSettingsTests(TestCase):
         self.assertEqual([item.pk for item in page.context["active_jobs"]], [job.pk])
         self.assertEqual(page.context["finished_jobs"], [])
 
+    def test_panel_pause_and_resume_buttons_require_trigger_permission(self):
+        render = self.create_render()
+        job = RenderJob.objects.create(render=render, status=RenderJob.Status.RUNNING)
+        pause_url = reverse("pause_render_job", args=[job.pk])
+        resume_url = reverse("resume_render_job", args=[job.pk])
+        self.assertNotContains(self.client.get(reverse("panel_jobs")), pause_url)
+        ProjectMembership.objects.create(
+            user=self.admin, project=render.project, role=ProjectMembership.Role.PROJECT_ADMINISTRATOR,
+        )
+        self.assertContains(self.client.get(reverse("panel_jobs")), pause_url)
+        response = self.client.post(pause_url, {"next": "panel_jobs"})
+        self.assertRedirects(response, reverse("panel_jobs"))
+        job.status = RenderJob.Status.PAUSED
+        job.save(update_fields=["status"])
+        page = self.client.get(reverse("panel_jobs"))
+        self.assertContains(page, resume_url)
+        self.assertNotContains(page, pause_url)
+        self.assertEqual([item.pk for item in page.context["active_jobs"]], [job.pk])
+        self.assertEqual(page.context["finished_jobs"], [])
+
     def test_non_staff_user_cannot_access_panel_jobs(self):
         self.client.force_login(self.user)
 

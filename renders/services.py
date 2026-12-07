@@ -3,6 +3,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import uuid
 from pathlib import Path
 
 from django.db import transaction
@@ -21,7 +22,8 @@ from projects.models import Render
 from projects.markers import build_marker_snapshot
 from projects.world_discovery import detect_server_minecraft_version, world_folder_exists
 from .models import RenderJob, RenderLogChunk
-from .processes import run_bluemap_process
+from .ownership import RenderJobLock
+from .processes import requested_job_status, run_bluemap_process
 
 
 class RenderConfigurationError(RuntimeError):
@@ -32,9 +34,13 @@ ACTIVE_RENDER_STATUSES = [
     RenderJob.Status.QUEUED,
     RenderJob.Status.RUNNING,
     RenderJob.Status.STOPPING,
+    RenderJob.Status.PAUSING,
+    RenderJob.Status.PAUSED,
 ]
 
-RUNNING_RENDER_STATUSES = [RenderJob.Status.RUNNING, RenderJob.Status.STOPPING]
+RUNNING_RENDER_STATUSES = [RenderJob.Status.RUNNING, RenderJob.Status.STOPPING, RenderJob.Status.PAUSING]
+STOPPABLE_RENDER_STATUSES = [RenderJob.Status.RUNNING, RenderJob.Status.PAUSING, RenderJob.Status.PAUSED]
+EXECUTABLE_JOB_STATUSES = [RenderJob.Status.QUEUED, *RUNNING_RENDER_STATUSES]
 
 
 def user_can_trigger_render(user, render: Render) -> bool:
@@ -72,13 +78,14 @@ def write_render_config(
     render_config: BlueMapRenderConfig,
     user=None,
     marker_snapshot=None,
+    frozen_content=None,
 ) -> Path:
     ensure_bluemap_runtime_config()
     path = render_config.config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
 
     old_content = path.read_text(encoding="utf-8") if path.exists() else ""
-    new_content = render_config.generate_content(marker_snapshot=marker_snapshot)
+    new_content = frozen_content if frozen_content is not None else render_config.generate_content(marker_snapshot=marker_snapshot)
     path.write_text(new_content, encoding="utf-8")
 
     ConfigRevision.objects.create(
@@ -317,6 +324,11 @@ def cancel_queued_render_job(job: RenderJob, user=None) -> bool:
         locked_job = RenderJob.objects.select_for_update().get(id=job.id)
         if locked_job.status != RenderJob.Status.QUEUED:
             return False
+        if locked_job.rebuild_state:
+            # Canceling a queued rebuild resume still needs asynchronous backup cleanup.
+            locked_job.status = RenderJob.Status.STOPPING
+            locked_job.save(update_fields=["status", "updated_at"])
+            return True
         locked_job.status = RenderJob.Status.CANCELED
         locked_job.finished_at = timezone.now()
         locked_job.save(update_fields=["status", "finished_at", "updated_at"])
@@ -328,7 +340,7 @@ def request_render_job_stop(job: RenderJob, user) -> bool:
         raise PermissionDenied("You do not have permission to stop this Render job.")
 
     with transaction.atomic():
-        changed = RenderJob.objects.filter(pk=job.pk, status=RenderJob.Status.RUNNING).update(
+        changed = RenderJob.objects.filter(pk=job.pk, status__in=STOPPABLE_RENDER_STATUSES).update(
             status=RenderJob.Status.STOPPING,
             updated_at=timezone.now(),
         )
@@ -337,6 +349,44 @@ def request_render_job_stop(job: RenderJob, user) -> bool:
                 job=job, stream="stderr", content=f"Stop requested by {user.get_username()}."
             )
     return bool(changed)
+
+
+def request_render_job_pause(job: RenderJob, user) -> bool:
+    if not user_can_trigger_render(user, job.render):
+        raise PermissionDenied("You do not have permission to pause this Render job.")
+    with transaction.atomic():
+        changed = RenderJob.objects.filter(pk=job.pk, status=RenderJob.Status.RUNNING).update(
+            status=RenderJob.Status.PAUSING, updated_at=timezone.now(),
+        )
+        if changed:
+            RenderLogChunk.objects.create(job=job, stream="stderr", content=f"Pause requested by {user.get_username()}.")
+    return bool(changed)
+
+
+def resume_render_job(job: RenderJob, user) -> bool:
+    if not user_can_trigger_render(user, job.render):
+        raise PermissionDenied("You do not have permission to resume this Render job.")
+    with transaction.atomic():
+        changed = RenderJob.objects.filter(pk=job.pk, status=RenderJob.Status.PAUSED).update(
+            status=RenderJob.Status.QUEUED, exit_code=None, finished_at=None, updated_at=timezone.now(),
+        )
+        if changed:
+            RenderLogChunk.objects.create(job=job, stream="stdout", content=f"Resume requested by {user.get_username()}.")
+    return bool(changed)
+
+
+def without_force_render(command):
+    result = []
+    for argument in command:
+        if argument in ("-f", "--force-render"):
+            continue
+        # Apache CLI also permits grouped boolean flags such as -rf.
+        if argument.startswith("-") and not argument.startswith("--") and len(argument) > 2:
+            flags = argument[1:]
+            if set(flags) <= set("abefghrsuwV") and "f" in flags:
+                argument = "-" + flags.replace("f", "")
+        result.append(argument)
+    return result
 
 
 def enqueue_render(
@@ -406,23 +456,56 @@ def claim_next_queued_job(max_running: int | None = None) -> RenderJob | None:
         if job is None:
             return None
 
-        job.status = RenderJob.Status.RUNNING
-        job.started_at = timezone.now()
-        job.save(update_fields=["status", "started_at", "updated_at"])
+        execution_lock = RenderJobLock(job.pk)
+        if not execution_lock.acquire():
+            return None
+        try:
+            job.status = RenderJob.Status.RUNNING
+            job.started_at = job.started_at or timezone.now()
+            job.execution_token = uuid.uuid4()
+            job.save(update_fields=["status", "started_at", "execution_token", "updated_at"])
+        except BaseException:
+            execution_lock.close()
+            raise
+        job._execution_lock = execution_lock
         return job
 
 
-def execute_render_job(job: RenderJob) -> RenderJob:
+def execute_render_job(job: RenderJob, *, execution_lock=None, shutdown_event=None) -> RenderJob:
+    execution_lock = execution_lock or getattr(job, "_execution_lock", None) or RenderJobLock(job.pk)
+    if not execution_lock.acquire():
+        raise RenderConfigurationError("This Render job is already owned by a running worker.")
+    job._execution_lock = execution_lock
+    job._shutdown_event = shutdown_event
+    try:
+        job.refresh_from_db()
+        if job.status not in EXECUTABLE_JOB_STATUSES:
+            return job
+        if job.execution_token is None:
+            job.execution_token = uuid.uuid4()
+            RenderJob.objects.filter(pk=job.pk).update(execution_token=job.execution_token)
+        return _execute_render_job(job)
+    finally:
+        execution_lock.close()
+
+
+def _execute_render_job(job: RenderJob) -> RenderJob:
     job.refresh_from_db()
-    if job.status not in ACTIVE_RENDER_STATUSES:
+    job.status = requested_job_status(job)
+    if job.status not in EXECUTABLE_JOB_STATUSES:
         return job
     render = job.render
     command = []
     rebuild_paths = []
     marker_snapshot = None
     try:
+        if job.rebuild_state:
+            rebuild_paths = paused_rebuild_paths(job)
         if job.status == RenderJob.Status.STOPPING:
             job.status = RenderJob.Status.CANCELED
+            return job
+        if job.status == RenderJob.Status.PAUSING:
+            job.status = RenderJob.Status.PAUSED
             return job
         if (
             job.operation != RenderJob.Operation.MARKERS
@@ -434,19 +517,32 @@ def execute_render_job(job: RenderJob) -> RenderJob:
             return job
 
         render_config = get_or_create_render_config(render)
-        marker_snapshot = build_marker_snapshot(render)
-        write_render_config(
-            render_config,
-            job.requested_by,
-            marker_snapshot=marker_snapshot,
-        )
-        if job.operation == RenderJob.Operation.MARKERS:
-            command = build_marker_command(render_config)
-        else:
-            command = build_command(
-                render_config,
-                force_render=job.operation == RenderJob.Operation.REBUILD,
+        resuming = bool(job.command and job.execution_snapshot)
+        if resuming:
+            marker_snapshot = job.execution_snapshot["marker_snapshot"]
+            write_render_config(
+                render_config, job.requested_by,
+                frozen_content=job.execution_snapshot["config_content"],
             )
+            command = list(job.command)
+            if job.operation == RenderJob.Operation.REBUILD:
+                rebuild_paths = paused_rebuild_paths(job, require_backups=True)
+                # The first run already cleared old tiles. Reuse its completed tiles now.
+                command = without_force_render(command)
+            RenderLogChunk.objects.create(job=job, stream="stdout", content="Resuming with this job's saved configuration and completed map tiles.")
+        else:
+            marker_snapshot = build_marker_snapshot(render)
+            config_path = write_render_config(
+                render_config, job.requested_by, marker_snapshot=marker_snapshot,
+            )
+            job.execution_snapshot = {
+                "config_content": config_path.read_text(encoding="utf-8"),
+                "marker_snapshot": marker_snapshot,
+            }
+            if job.operation == RenderJob.Operation.MARKERS:
+                command = build_marker_command(render_config)
+            else:
+                command = build_command(render_config, force_render=job.operation == RenderJob.Operation.REBUILD)
         settings.BLUEMAP_TMP_DIR.mkdir(parents=True, exist_ok=True)
         process_env = os.environ.copy()
         process_env["TMP"] = str(settings.BLUEMAP_TMP_DIR)
@@ -458,19 +554,24 @@ def execute_render_job(job: RenderJob) -> RenderJob:
             pk=job.pk, status__in=[RenderJob.Status.QUEUED, RenderJob.Status.RUNNING]
         ).update(
             command=command, status=RenderJob.Status.RUNNING,
+            execution_snapshot=job.execution_snapshot,
             started_at=job.started_at, updated_at=timezone.now(),
         ):
-            job.status = RenderJob.Status.CANCELED
+            job.refresh_from_db()
+            job.status = RenderJob.Status.PAUSED if job.status == RenderJob.Status.PAUSING else RenderJob.Status.CANCELED
             return job
         job.status = RenderJob.Status.RUNNING
 
-        if job.operation == RenderJob.Operation.REBUILD:
+        if job.operation == RenderJob.Operation.REBUILD and not resuming:
             rebuild_paths = stage_render_output_rebuild(render, job)
 
         result = run_bluemap_process(job, command, process_env)
 
         job.exit_code = result.returncode
-        if result.stopped:
+        if result.paused:
+            job.status = RenderJob.Status.PAUSED
+            RenderLogChunk.objects.create(job=job, stream="stdout", content="Render job paused. Use Resume to continue.")
+        elif result.stopped:
             job.status = RenderJob.Status.CANCELED
             RenderLogChunk.objects.create(job=job, stream="stderr", content="Render job stopped.")
         else:
@@ -507,39 +608,64 @@ def execute_render_job(job: RenderJob) -> RenderJob:
         job.exit_code = None
         RenderLogChunk.objects.create(job=job, stream="stderr", content=str(exc))
     finally:
-        if rebuild_paths:
-            try:
-                if job.status == RenderJob.Status.SUCCEEDED:
-                    discard_render_output_backups(rebuild_paths)
-                else:
-                    restore_render_output_backups(rebuild_paths)
-            except Exception as exc:
-                job.status = RenderJob.Status.FAILED
-                RenderLogChunk.objects.create(
-                    job=job,
-                    stream="stderr",
-                    content=f"Could not finalize the Render rebuild: {exc}",
+        with transaction.atomic():
+            current_status = RenderJob.objects.select_for_update().values_list("status", flat=True).get(pk=job.pk)
+            if job.status == RenderJob.Status.PAUSED and current_status == RenderJob.Status.STOPPING:
+                job.status = RenderJob.Status.CANCELED
+            if rebuild_paths and job.status != RenderJob.Status.PAUSED:
+                try:
+                    if job.status == RenderJob.Status.SUCCEEDED:
+                        discard_render_output_backups(rebuild_paths)
+                    else:
+                        restore_render_output_backups(rebuild_paths)
+                    job.rebuild_state = {}
+                except Exception as exc:
+                    job.status = RenderJob.Status.FAILED
+                    RenderLogChunk.objects.create(
+                        job=job, stream="stderr", content=f"Could not finalize the Render rebuild: {exc}",
+                    )
+            if job.status == RenderJob.Status.SUCCEEDED and marker_snapshot is not None:
+                render.published_marker_snapshot = marker_snapshot
+                render.markers_published_at = timezone.now()
+                render.save(
+                    update_fields=["published_marker_snapshot", "markers_published_at", "updated_at"],
                 )
-        if job.status == RenderJob.Status.SUCCEEDED and marker_snapshot is not None:
-            render.published_marker_snapshot = marker_snapshot
-            render.markers_published_at = timezone.now()
-            render.save(
-                update_fields=[
-                    "published_marker_snapshot",
-                    "markers_published_at",
-                    "updated_at",
-                ]
-            )
-        job.finished_at = timezone.now()
-        job.save(update_fields=["status", "exit_code", "finished_at", "updated_at"])
+            job.finished_at = None if job.status == RenderJob.Status.PAUSED else timezone.now()
+            job.save(update_fields=["status", "exit_code", "finished_at", "rebuild_state", "updated_at"])
 
     return job
+
+
+def paused_rebuild_paths(job, *, require_backups=False):
+    maps_root = (settings.BLUEMAP_WEBROOT_DIR / "maps").resolve()
+    allowed_ids = bluemap_output_map_ids(job.render)
+    state = job.rebuild_state
+    if not isinstance(state, dict) or any(key not in allowed_ids or type(value) is not bool for key, value in state.items()):
+        raise RenderConfigurationError("Invalid saved rebuild state.")
+    if require_backups and not state:
+        raise RenderConfigurationError("Cannot resume this rebuild: its saved output state is missing.")
+    paths = []
+    for map_id, had_output in state.items():
+        target = maps_root / map_id
+        backup = maps_root / f".rebuild-job-{job.pk}-{map_id}"
+        if target.is_symlink() or backup.is_symlink() or target.resolve(strict=False).parent != maps_root:
+            raise RenderConfigurationError("Refusing unsafe saved rebuild paths.")
+        if backup.exists():
+            if not backup.is_dir():
+                raise RenderConfigurationError(f"Rebuild backup is not a directory: {backup}")
+            paths.append((target, backup))
+        elif not had_output:
+            paths.append((target, None))
+        elif require_backups:
+            raise RenderConfigurationError(f"Cannot resume this rebuild: its previous output is missing at {backup}.")
+    return paths
 
 
 def stage_render_output_rebuild(render: Render, job: RenderJob) -> list[tuple[Path, Path | None]]:
     maps_root = (settings.BLUEMAP_WEBROOT_DIR / "maps").resolve()
     maps_root.mkdir(parents=True, exist_ok=True)
     staged_paths = []
+    planned_paths = []
 
     try:
         for map_id in bluemap_output_map_ids(render):
@@ -561,15 +687,17 @@ def stage_render_output_rebuild(render: Render, job: RenderJob) -> list[tuple[Pa
                     f"A previous rebuild backup already exists: {backup}"
                 )
 
-            if target.exists():
-                if not target.is_dir():
-                    raise RenderConfigurationError(
-                        f"BlueMap output path is not a directory: {target}"
-                    )
+            if target.exists() and not target.is_dir():
+                raise RenderConfigurationError(f"BlueMap output path is not a directory: {target}")
+            planned_paths.append((target, backup if target.exists() else None))
+
+        # Persist the plan before the first rename so a replacement worker can undo it.
+        job.rebuild_state = {target.name: backup is not None for target, backup in planned_paths}
+        job.save(update_fields=["rebuild_state"])
+        for target, backup in planned_paths:
+            if backup is not None:
                 target.replace(backup)
-                staged_paths.append((target, backup))
-            else:
-                staged_paths.append((target, None))
+            staged_paths.append((target, backup))
 
         replaced = [target.name for target, backup in staged_paths if backup is not None]
         detail = ", ".join(replaced) if replaced else "no previous map output"
@@ -580,9 +708,81 @@ def stage_render_output_rebuild(render: Render, job: RenderJob) -> list[tuple[Pa
         )
     except Exception:
         restore_render_output_backups(staged_paths)
+        job.rebuild_state = {}
+        job.save(update_fields=["rebuild_state"])
         raise
 
     return staged_paths
+
+
+def recover_interrupted_jobs(*, include_legacy=False, job_id=None) -> list[int]:
+    """Close abandoned jobs, skipping any job whose execution still holds its lock.
+
+    Legacy jobs have no ownership record. Include them only after all old workers
+    have been stopped; an old worker cannot participate in the locking protocol.
+    """
+    candidates = RenderJob.objects.filter(status__in=RUNNING_RENDER_STATUSES)
+    if not include_legacy:
+        candidates = candidates.filter(execution_token__isnull=False)
+    if job_id is not None:
+        candidates = candidates.filter(pk=job_id)
+    recovered = []
+    for candidate_id in list(candidates.values_list("pk", flat=True)):
+        with transaction.atomic():
+            job = candidates.select_for_update(of=("self",)).select_related("render").filter(pk=candidate_id).first()
+            if job is None:
+                continue
+            execution_lock = RenderJobLock(job.pk)
+            if not execution_lock.acquire():
+                continue
+            try:
+                if job.operation == RenderJob.Operation.REBUILD:
+                    recover_interrupted_rebuild(job)
+                job.status = (
+                    RenderJob.Status.CANCELED if job.status == RenderJob.Status.STOPPING
+                    else RenderJob.Status.FAILED
+                )
+                job.exit_code = None
+                job.finished_at = timezone.now()
+                job.rebuild_state = {}
+                RenderLogChunk.objects.create(
+                    job=job, stream="stderr",
+                    content=(
+                        "Stop request completed; saved map output recovered."
+                        if job.status == RenderJob.Status.CANCELED else
+                        "Render worker was interrupted. No execution owns this job; recovered its saved state. Trigger the Render again to continue."
+                    ),
+                )
+                job.save(update_fields=["status", "exit_code", "finished_at", "rebuild_state", "updated_at"])
+                recovered.append(job.pk)
+            finally:
+                execution_lock.close()
+    return recovered
+
+
+def recover_interrupted_rebuild(job: RenderJob) -> None:
+    maps_root = (settings.BLUEMAP_WEBROOT_DIR / "maps").resolve()
+    allowed_ids = bluemap_output_map_ids(job.render)
+    state = job.rebuild_state
+    if not isinstance(state, dict) or any(key not in allowed_ids or type(value) is not bool for key, value in state.items()):
+        raise RenderConfigurationError(f"Invalid rebuild recovery state for job #{job.pk}.")
+    for map_id in allowed_ids:
+        target = maps_root / map_id
+        backup = maps_root / f".rebuild-job-{job.pk}-{map_id}"
+        if (
+            target.is_symlink() or backup.is_symlink()
+            or target.resolve(strict=False).parent != maps_root
+            or backup.resolve(strict=False).parent != maps_root
+        ):
+            raise RenderConfigurationError(f"Refusing unsafe rebuild recovery paths for job #{job.pk}.")
+        if backup.exists():
+            if not backup.is_dir():
+                raise RenderConfigurationError(f"Rebuild backup is not a directory: {backup}")
+            # An existing backup is also sufficient to recover pre-ownership jobs.
+            restore_render_output_backups([(target, backup)])
+        elif state.get(map_id) is False:
+            remove_render_output_path(target)
+        # With prior output but no backup, staging never happened or restoration already did.
 
 
 def restore_render_output_backups(staged_paths: list[tuple[Path, Path | None]]) -> None:

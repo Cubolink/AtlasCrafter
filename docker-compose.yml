@@ -1,7 +1,8 @@
 services:
   web:
     build: .
-    command: sh -c "python manage.py migrate && python manage.py runserver 0.0.0.0:8000"
+    command: sh -c "python manage.py migrate && exec python manage.py runserver 0.0.0.0:8000"
+    init: true
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-change-me-for-docker}
       DJANGO_DEBUG: ${DJANGO_DEBUG:-true}
@@ -38,7 +39,9 @@ services:
 
   renderworker:
     build: .
-    command: sh -c "python manage.py migrate && python manage.py renderworker"
+    command: sh -c "python manage.py migrate && exec python manage.py renderworker"
+    init: true
+    stop_grace_period: 10s
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-change-me-for-docker}
       DJANGO_DEBUG: ${DJANGO_DEBUG:-true}

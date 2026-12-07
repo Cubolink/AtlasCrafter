@@ -935,8 +935,8 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="
   text-align: inherit;
 }
 
-.mockup-browser .mockup-browser-toolbar input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),.mockup-browser .mockup-browser-toolbar 
-  select,.mockup-browser .mockup-browser-toolbar 
+.mockup-browser .mockup-browser-toolbar input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),.mockup-browser .mockup-browser-toolbar
+  select,.mockup-browser .mockup-browser-toolbar
   textarea {
   position: relative;
   margin-left: auto;
@@ -953,8 +953,8 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="
   direction: ltr;
 }
 
-.mockup-browser .mockup-browser-toolbar input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):before,.mockup-browser .mockup-browser-toolbar 
-  select:before,.mockup-browser .mockup-browser-toolbar 
+.mockup-browser .mockup-browser-toolbar input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):before,.mockup-browser .mockup-browser-toolbar
+  select:before,.mockup-browser .mockup-browser-toolbar
   textarea:before {
   content: "";
   position: absolute;
@@ -970,8 +970,8 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="
   opacity: 0.6;
 }
 
-.mockup-browser .mockup-browser-toolbar input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):after,.mockup-browser .mockup-browser-toolbar 
-  select:after,.mockup-browser .mockup-browser-toolbar 
+.mockup-browser .mockup-browser-toolbar input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):after,.mockup-browser .mockup-browser-toolbar
+  select:after,.mockup-browser .mockup-browser-toolbar
   textarea:after {
   content: "";
   position: absolute;
@@ -5839,7 +5839,7 @@ html:has(.drawer-toggle:checked) {
   color: var(--fallback-bc,oklch(var(--bc)/var(--tw-text-opacity)));
 }
 
-:where(.menu li) .status-queued,:where(.menu li) 
+:where(.menu li) .status-queued,:where(.menu li)
   .status-running {
   justify-self: end;
 }
@@ -6084,6 +6084,8 @@ html:has(.drawer-toggle:checked) {
 }
 
 .status-stopping,
+  .status-pausing,
+  .status-paused,
   .status-canceled {
   display: inline-flex;
   align-items: center;
@@ -6110,11 +6112,15 @@ html:has(.drawer-toggle:checked) {
 }
 
 :where(.menu li) .status-stopping,:where(.menu li)
+  .status-pausing,:where(.menu li)
+  .status-paused,:where(.menu li)
   .status-canceled {
   justify-self: end;
 }
 
 .status-stopping,
+  .status-pausing,
+  .status-paused,
   .status-canceled {
   border-color: transparent;
   --tw-bg-opacity: 1;
@@ -6128,54 +6134,72 @@ html:has(.drawer-toggle:checked) {
 }
 
 .status-stopping.badge-neutral,
+  .status-pausing.badge-neutral,
+  .status-paused.badge-neutral,
   .status-canceled.badge-neutral {
   --tw-text-opacity: 1;
   color: var(--fallback-n,oklch(var(--n)/var(--tw-text-opacity)));
 }
 
 .status-stopping.badge-primary,
+  .status-pausing.badge-primary,
+  .status-paused.badge-primary,
   .status-canceled.badge-primary {
   --tw-text-opacity: 1;
   color: var(--fallback-p,oklch(var(--p)/var(--tw-text-opacity)));
 }
 
 .status-stopping.badge-secondary,
+  .status-pausing.badge-secondary,
+  .status-paused.badge-secondary,
   .status-canceled.badge-secondary {
   --tw-text-opacity: 1;
   color: var(--fallback-s,oklch(var(--s)/var(--tw-text-opacity)));
 }
 
 .status-stopping.badge-accent,
+  .status-pausing.badge-accent,
+  .status-paused.badge-accent,
   .status-canceled.badge-accent {
   --tw-text-opacity: 1;
   color: var(--fallback-a,oklch(var(--a)/var(--tw-text-opacity)));
 }
 
 .status-stopping.badge-info,
+  .status-pausing.badge-info,
+  .status-paused.badge-info,
   .status-canceled.badge-info {
   --tw-text-opacity: 1;
   color: var(--fallback-in,oklch(var(--in)/var(--tw-text-opacity)));
 }
 
 .status-stopping.badge-success,
+  .status-pausing.badge-success,
+  .status-paused.badge-success,
   .status-canceled.badge-success {
   --tw-text-opacity: 1;
   color: var(--fallback-su,oklch(var(--su)/var(--tw-text-opacity)));
 }
 
 .status-stopping.badge-warning,
+  .status-pausing.badge-warning,
+  .status-paused.badge-warning,
   .status-canceled.badge-warning {
   --tw-text-opacity: 1;
   color: var(--fallback-wa,oklch(var(--wa)/var(--tw-text-opacity)));
 }
 
 .badge-outline.status-stopping,.badge-outline
+  .status-pausing,.badge-outline
+  .status-paused,.badge-outline
   .status-canceled {
   --tw-text-opacity: 1;
   color: var(--fallback-wa,oklch(var(--wa)/var(--tw-text-opacity)));
 }
 
 .status-stopping.badge-error,
+  .status-pausing.badge-error,
+  .status-paused.badge-error,
   .status-canceled.badge-error {
   --tw-text-opacity: 1;
   color: var(--fallback-er,oklch(var(--er)/var(--tw-text-opacity)));

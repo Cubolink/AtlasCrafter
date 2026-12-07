@@ -16,6 +16,7 @@
       (function pollRenderStatus() {
         var statusUrl = "{% url 'render_status' render.id %}";
         var currentJobId = {{ active_job.id }};
+        var currentJobStatus = "{{ active_job.status }}";
 
         window.setTimeout(function () {
           fetch(statusUrl, { headers: { "Accept": "application/json" } })
@@ -25,7 +26,7 @@
             })
             .then(function (data) {
               var job = data.job;
-              if (!data.has_active_job || !job || job.id !== currentJobId) {
+              if (!data.has_active_job || !job || job.id !== currentJobId || job.status !== currentJobStatus) {
                 window.location.reload();
                 return;
               }
@@ -109,7 +110,7 @@
       <form method="post" action="{% url 'trigger_render' render.id %}">
         {% csrf_token %}
         <button class="btn btn-primary" type="submit" {% if has_active_job or not source_available %}disabled{% endif %}>
-          {% if has_active_job %}{% icon "loader-circle" %} Render in progress{% elif not source_available %}{% icon "triangle-alert" %} World folder unavailable{% else %}{% icon "play" %} Trigger render{% endif %}
+          {% if active_job.status == "paused" %}{% icon "pause" %} Render paused{% elif has_active_job %}{% icon "loader-circle" %} Render in progress{% elif not source_available %}{% icon "triangle-alert" %} World folder unavailable{% else %}{% icon "play" %} Trigger render{% endif %}
         </button>
       </form>
       {% if has_active_job %}

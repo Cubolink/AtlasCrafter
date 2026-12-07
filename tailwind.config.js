@@ -25,6 +25,8 @@ module.exports = {
     "status-queued",
     "status-running",
     "status-stopping",
+    "status-pausing",
+    "status-paused",
     "status-succeeded",
     "status-failed",
     "status-canceled",

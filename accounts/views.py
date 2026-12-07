@@ -10,7 +10,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from renders.models import RenderJob
-from renders.services import ACTIVE_RENDER_STATUSES
+from renders.services import ACTIVE_RENDER_STATUSES, STOPPABLE_RENDER_STATUSES
 from .forms import AccountProfileForm, PanelUserCreateForm, PanelUserEditForm, ProjectAccessForm
 from .models import ProjectMembership
 
@@ -76,9 +76,10 @@ def panel_jobs(request):
         user=request.user, role=ProjectMembership.Role.PROJECT_ADMINISTRATOR,
     ).values_list("project_id", flat=True))
     for job in active_jobs:
-        job.can_stop = job.status == RenderJob.Status.RUNNING and (
-            request.user.is_superuser or job.render.project.pk in admin_project_ids
-        )
+        allowed = request.user.is_superuser or job.render.project.pk in admin_project_ids
+        job.can_stop = allowed and job.status in STOPPABLE_RENDER_STATUSES
+        job.can_pause = allowed and job.status == RenderJob.Status.RUNNING
+        job.can_resume = allowed and job.status == RenderJob.Status.PAUSED
 
     return render(
         request,

@@ -11,12 +11,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from django.conf import settings
+from django.utils import timezone
 
 from .models import RenderJob, RenderLogChunk
 
 
 PROCESS_POLL_SECONDS = 0.5
 STOP_GRACE_SECONDS = 30
+# Leave time for logs and job finalization within Compose's 10-second stop window.
+SHUTDOWN_GRACE_SECONDS = 5
 LOG_CHUNK_BYTES = 65536
 
 
@@ -24,6 +27,20 @@ LOG_CHUNK_BYTES = 65536
 class RenderProcessResult:
     returncode: int | None
     stopped: bool = False
+    paused: bool = False
+
+
+def requested_job_status(job):
+    shutdown = getattr(job, "_shutdown_event", None)
+    if shutdown is not None and shutdown.is_set():
+        changed = RenderJob.objects.filter(
+            pk=job.pk, status__in=[RenderJob.Status.QUEUED, RenderJob.Status.RUNNING],
+        ).update(status=RenderJob.Status.PAUSING, updated_at=timezone.now())
+        if changed:
+            RenderLogChunk.objects.create(
+                job=job, stream="stderr", content="Worker is shutting down; pausing this job until Resume is requested.",
+            )
+    return RenderJob.objects.values_list("status", flat=True).get(pk=job.pk)
 
 
 def signal_render_process(process, *, force=False):
@@ -40,12 +57,16 @@ def signal_render_process(process, *, force=False):
 
 
 def run_bluemap_process(job, command, process_env) -> RenderProcessResult:
-    if RenderJob.objects.filter(pk=job.pk, status=RenderJob.Status.STOPPING).exists():
+    status = requested_job_status(job)
+    if status == RenderJob.Status.STOPPING:
         return RenderProcessResult(None, stopped=True)
+    if status == RenderJob.Status.PAUSING:
+        return RenderProcessResult(None, paused=True)
 
     timeout = settings.BLUEMAP_RENDER_TIMEOUT_SECONDS
     stop_reason = None
     stop_started = None
+    shutdown_started = None
     forced = False
 
     # Separate file handles let us tail output without blocking on newlines or full pipes.
@@ -79,16 +100,26 @@ def run_bluemap_process(job, command, process_env) -> RenderProcessResult:
                 stderr=writers["stderr"],
                 env=process_env,
                 start_new_session=os.name == "posix",
+                pass_fds=job._execution_lock.inherited_fds() if hasattr(job, "_execution_lock") else (),
             )
             started = time.monotonic()
             try:
                 while process.poll() is None:
                     capture_logs()
+                    status = requested_job_status(job)
                     now = time.monotonic()
+                    shutdown = getattr(job, "_shutdown_event", None)
+                    if shutdown_started is None and shutdown is not None and shutdown.is_set():
+                        shutdown_started = now
+                    if stop_reason == "pause" and status == RenderJob.Status.STOPPING:
+                        stop_reason = "requested"
                     if stop_reason is None:
-                        if RenderJob.objects.filter(pk=job.pk, status=RenderJob.Status.STOPPING).exists():
+                        if status == RenderJob.Status.STOPPING:
                             stop_reason = "requested"
                             message = "Stop requested; waiting for BlueMap to shut down."
+                        elif status == RenderJob.Status.PAUSING:
+                            stop_reason = "pause"
+                            message = "Pause requested; waiting for BlueMap to save progress and shut down."
                         elif timeout > 0 and now - started >= timeout:
                             stop_reason = "timeout"
                             message = "Render time limit reached; waiting for BlueMap to shut down."
@@ -96,14 +127,21 @@ def run_bluemap_process(job, command, process_env) -> RenderProcessResult:
                             RenderLogChunk.objects.create(job=job, stream="stderr", content=message)
                             stop_started = now
                             signal_render_process(process)
-                    elif not forced and now - stop_started >= STOP_GRACE_SECONDS:
-                        RenderLogChunk.objects.create(
-                            job=job,
-                            stream="stderr",
-                            content=f"BlueMap did not stop within {STOP_GRACE_SECONDS} seconds; forcing termination.",
-                        )
-                        signal_render_process(process, force=True)
-                        forced = True
+                    elif not forced:
+                        stop_deadline = stop_started + STOP_GRACE_SECONDS
+                        message = f"BlueMap did not stop within {STOP_GRACE_SECONDS} seconds; forcing termination."
+                        if shutdown_started is not None:
+                            shutdown_deadline = shutdown_started + SHUTDOWN_GRACE_SECONDS
+                            if shutdown_deadline < stop_deadline:
+                                stop_deadline = shutdown_deadline
+                                message = (
+                                    f"BlueMap did not stop within {SHUTDOWN_GRACE_SECONDS} seconds during "
+                                    "worker shutdown; forcing termination."
+                                )
+                        if now >= stop_deadline:
+                            RenderLogChunk.objects.create(job=job, stream="stderr", content=message)
+                            signal_render_process(process, force=True)
+                            forced = True
                     try:
                         process.wait(timeout=PROCESS_POLL_SECONDS)
                     except subprocess.TimeoutExpired:
@@ -119,4 +157,8 @@ def run_bluemap_process(job, command, process_env) -> RenderProcessResult:
 
     if stop_reason == "timeout":
         raise subprocess.TimeoutExpired(command, timeout)
-    return RenderProcessResult(process.returncode, stopped=stop_reason == "requested")
+    if stop_reason == "pause" and requested_job_status(job) == RenderJob.Status.STOPPING:
+        stop_reason = "requested"
+    return RenderProcessResult(
+        process.returncode, stopped=stop_reason == "requested", paused=stop_reason == "pause",
+    )

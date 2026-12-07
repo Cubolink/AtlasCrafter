@@ -293,6 +293,71 @@ class RenderViewerStateTests(TestCase):
         self.assertEqual(len(data["logs"]), 2)
         self.assertEqual(self.client.get(url, {"after": "invalid"}).status_code, 400)
 
+    def test_pause_and_resume_routes_keep_the_same_job(self):
+        job = RenderJob.objects.create(render=self.render, status=RenderJob.Status.RUNNING)
+        pause_url = reverse("pause_render_job", args=[job.pk])
+        resume_url = reverse("resume_render_job", args=[job.pk])
+        self.assertEqual(self.client.post(pause_url).status_code, 302)
+        job.refresh_from_db()
+        self.assertEqual(job.status, RenderJob.Status.PAUSING)
+        data = self.client.get(reverse("render_job_status", args=[job.pk])).json()
+        self.assertTrue(data["can_stop"])
+        self.assertFalse(data["can_pause"])
+        self.assertFalse(data["can_resume"])
+
+        job.status = RenderJob.Status.PAUSED
+        job.save(update_fields=["status"])
+        data = self.client.get(reverse("render_job_status", args=[job.pk])).json()
+        self.assertTrue(data["active"])
+        self.assertTrue(data["can_resume"])
+        self.assertEqual(self.client.post(resume_url).status_code, 302)
+        self.assertEqual(self.client.post(resume_url).status_code, 302)
+        job.refresh_from_db()
+        self.assertEqual(job.status, RenderJob.Status.QUEUED)
+        self.assertEqual(self.render.jobs.count(), 1)
+        self.assertIsNone(job.finished_at)
+
+    def test_pause_and_resume_require_post_and_csrf(self):
+        csrf_client = Client(HTTP_HOST="localhost", enforce_csrf_checks=True)
+        csrf_client.force_login(self.user)
+        for action, status in (("pause_render_job", RenderJob.Status.RUNNING),
+                               ("resume_render_job", RenderJob.Status.PAUSED)):
+            with self.subTest(action=action):
+                job = RenderJob.objects.create(render=self.render, status=status)
+                url = reverse(action, args=[job.pk])
+                self.assertEqual(self.client.get(url).status_code, 405)
+                self.assertEqual(csrf_client.post(url).status_code, 403)
+                job.refresh_from_db()
+                self.assertEqual(job.status, status)
+
+    def test_pause_and_resume_require_trigger_permission_even_for_staff(self):
+        for staff in (False, True):
+            user = User.objects.create_user(username=f"pause-viewer-{staff}", is_staff=staff)
+            ProjectMembership.objects.create(
+                user=user, project=self.project, role=ProjectMembership.Role.PROJECT_USER,
+            )
+            self.client.force_login(user)
+            for action, status in (("pause_render_job", RenderJob.Status.RUNNING),
+                                   ("resume_render_job", RenderJob.Status.PAUSED)):
+                with self.subTest(staff=staff, action=action):
+                    job = RenderJob.objects.create(render=self.render, status=status)
+                    self.assertEqual(self.client.post(reverse(action, args=[job.pk])).status_code, 403)
+                    data = self.client.get(reverse("render_job_status", args=[job.pk])).json()
+                    self.assertFalse(data["can_pause"])
+                    self.assertFalse(data["can_resume"])
+                    detail = self.client.get(reverse("render_job_detail", args=[job.pk]))
+                    self.assertNotContains(detail, "Pause render")
+                    self.assertNotContains(detail, "Resume render")
+                    job.refresh_from_db()
+                    self.assertEqual(job.status, status)
+
+    def test_pause_controls_are_not_added_to_render_viewer(self):
+        job = RenderJob.objects.create(render=self.render, status=RenderJob.Status.PAUSED)
+        page = self.client.get(reverse("render_viewer", args=[self.render.pk]))
+        self.assertContains(page, "Render paused")
+        for action in ("stop_render_job", "pause_render_job", "resume_render_job"):
+            self.assertNotContains(page, reverse(action, args=[job.pk]))
+
     def test_render_page_links_to_config_preview_for_admin(self):
         BlueMapProfile.objects.create(name="Default", slug="default")
 
