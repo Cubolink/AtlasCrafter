@@ -79,7 +79,7 @@ class WorldDiscoveryTests(TestCase):
             self.assertEqual(server.resource_source, source)
             self.assertEqual(source.minecraft_version, "1.20.1")
             self.assertEqual(source.mod_loader, MinecraftResourceSource.ModLoader.FORGE)
-            self.assertEqual(source.mods_path, str(mods_path))
+            self.assertEqual(Path(source.mods_path).resolve(), mods_path.resolve())
             self.assertEqual(discovered_world.minecraft_server, server)
             self.assertEqual(discovered_world.default_resource_source, source)
 

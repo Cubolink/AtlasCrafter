@@ -1,0 +1,4 @@
+{% if extension_status.releases %}<ul class="mb-3">{% for release in extension_status.releases %}<li>{{ release.name }} — {{ release.version }}</li>{% endfor %}</ul>{% else %}<p class="muted">No rendering extensions active.</p>{% endif %}
+{% for error in extension_status.errors %}<p class="text-error mb-2">{{ error }}</p>{% endfor %}
+{% for warning in extension_status.warnings %}<p class="text-warning mb-2">{{ warning }}</p>{% endfor %}
+{% if extension_status.rebuild_required %}<p class="text-warning">Extensions changed since the last terrain generation. Use Rebuild Render to apply them.</p>{% endif %}

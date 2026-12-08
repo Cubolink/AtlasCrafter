@@ -1,4 +1,4 @@
-from django.db import models
+from django.db import models, transaction
 
 
 class RenderJob(models.Model):
@@ -31,6 +31,7 @@ class RenderJob(models.Model):
     command = models.JSONField(default=list, blank=True)
     exit_code = models.IntegerField(null=True, blank=True)
     progress = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    log_summary = models.JSONField(default=dict, blank=True, editable=False)
     execution_token = models.UUIDField(null=True, blank=True, editable=False)
     rebuild_state = models.JSONField(default=dict, blank=True, editable=False)
     execution_snapshot = models.JSONField(default=dict, blank=True, editable=False)
@@ -56,6 +57,7 @@ class RenderJob(models.Model):
 class RenderLogChunk(models.Model):
     job = models.ForeignKey(RenderJob, on_delete=models.CASCADE, related_name="log_chunks")
     stream = models.CharField(max_length=10, choices=[("stdout", "stdout"), ("stderr", "stderr")])
+    origin = models.CharField(max_length=10, choices=[("legacy", "Legacy"), ("process", "BlueMap"), ("panel", "Panel")], default="panel")
     content = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -64,6 +66,17 @@ class RenderLogChunk(models.Model):
 
     def __str__(self) -> str:
         return f"{self.stream} chunk for job {self.job_id}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            return super().save(*args, **kwargs)
+        from .logs import summarize_chunk
+        # Lock before insertion so concurrent control messages cannot skip a chunk
+        # or replace a newer summary with an earlier one.
+        with transaction.atomic():
+            job = RenderJob.objects.select_for_update(of=("self",)).select_related("render").get(pk=self.job_id)
+            super().save(*args, **kwargs)
+            summarize_chunk(job, self)
 
 
 class RenderArtifact(models.Model):

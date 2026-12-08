@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.contrib.auth import views as auth_views
-from django.urls import path
+from django.urls import include, path
 
 from accounts.views import (
     panel_jobs,
@@ -65,6 +65,7 @@ from viewer.views import (
     render_config_preview,
     render_job_detail,
     render_job_status,
+    render_job_logs,
     render_status,
     render_viewer,
     trigger_render,
@@ -74,6 +75,7 @@ from viewer.views import (
 )
 
 urlpatterns = [
+    path('', include('rendering_extensions.urls')),
     path('', dashboard, name='dashboard'),
     path('admin/', admin.site.urls),
     path('login/', auth_views.LoginView.as_view(template_name='registration/login.html'), name='login'),
@@ -186,6 +188,7 @@ urlpatterns = [
     path('renders/<int:render_id>/rebuild/', rebuild_render, name='rebuild_render'),
     path('jobs/<int:job_id>/', render_job_detail, name='render_job_detail'),
     path('jobs/<int:job_id>/status/', render_job_status, name='render_job_status'),
+    path('jobs/<int:job_id>/logs/', render_job_logs, name='render_job_logs'),
     path('jobs/<int:job_id>/stop/', stop_render_job, name='stop_render_job'),
     path('jobs/<int:job_id>/pause/', pause_render_job, name='pause_render_job'),
     path('jobs/<int:job_id>/resume/', resume_render_job_view, name='resume_render_job'),

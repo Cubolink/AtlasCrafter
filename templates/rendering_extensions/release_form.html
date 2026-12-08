@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% load icons %}
+{% block title %}{{ title }} - AtlasCrafter{% endblock %}
+{% block breadcrumbs %}<li><a href="{% url 'extension_catalog' %}">Rendering Extensions</a></li><li>{{ family.name }}</li><li>Add Release</li>{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="page-kicker">Step 2 of 2 - {{ family.name }}</p><h1>{% icon "package-open" "icon-heading" %}{{ title }}</h1><p class="muted">Choose the installed files this release will bundle. Atlases select the complete release together.</p></div><a class="btn btn-ghost btn-sm" href="{% url 'extension_catalog' %}">Back to Catalog</a></div>
+<form method="post">{% csrf_token %}
+  <section class="panel">
+    {{ form.non_field_errors }}
+    <div class="form-grid">
+      {% include "rendering_extensions/field.html" with field=form.version only %}
+      {% include "rendering_extensions/field.html" with field=form.is_available only %}
+    </div>
+  </section>
+  <section class="panel">
+    <div class="row"><h2>{% icon "files" "icon-heading" %}Choose Files</h2><a class="btn btn-outline btn-sm" href="">{% icon "scan-search" %} Rescan Files</a></div>
+    <p class="form-help my-3">Select files to include. Their type is detected from their contents. Lower load orders come first; later resource packs override earlier ones.</p>
+    {% for issue in inventory.issues %}<p class="text-warning mb-2">{{ issue }}</p>{% endfor %}
+    {{ form.file_forms.management_form }}{{ form.file_forms.non_form_errors }}
+    {% if form.file_forms.forms %}<div class="table-wrap"><table><thead><tr><th>Include</th><th>Installed file</th><th>Type / version</th><th>Load order</th></tr></thead><tbody>
+      {% for row in form.file_forms %}<tr>
+        <td><label aria-label="Include {{ row.file_info.name }}">{{ row.selected }}</label>{{ row.selected.errors }}{{ row.path }}{{ row.path.errors }}</td>
+        <td class="break-all">{{ row.file_info.name }}<small class="muted block">{{ row.file_info.path }}</small>{{ row.non_field_errors }}</td>
+        <td>{{ row.file_info.kind_label }}{% if row.file_info.version %}<small class="muted block">{{ row.file_info.version }}</small>{% endif %}</td>
+        <td><div class="w-24">{{ row.order }}{{ row.order.errors }}</div></td>
+      </tr>{% endfor %}
+    </tbody></table></div>{% else %}<p>No files found. Install files in the configured extension folder and rescan.</p>{% endif %}
+  </section>
+  <section class="panel">
+    <h2>{% icon "list-checks" "icon-heading" %}Declared Compatibility</h2>
+    <p class="form-help mb-4">Enter requirements supplied by the addon authors or established by your own tests. File detection does not establish Minecraft, loader, or mod compatibility.</p>
+    <div class="form-grid">
+      {% include "rendering_extensions/field.html" with field=form.bluemap_requirement only %}
+      {% include "rendering_extensions/field.html" with field=form.minecraft_requirement only %}
+      {% include "rendering_extensions/field.html" with field=form.loaders only %}
+    </div>
+    <div class="mt-5" data-requirement-formset>
+      <h3>Required Minecraft mods</h3><p class="form-help mb-3">Use a mod identifier such as create. A blank version accepts any installed version; leave the entire row empty if no mod is required.</p>
+      {{ form.mod_forms.management_form }}{{ form.mod_forms.non_form_errors }}
+      <div class="space-y-3" data-requirement-rows>{% for row in form.mod_forms %}{% include "rendering_extensions/requirement_row.html" with kind="mod" %}{% endfor %}</div>
+      <template data-requirement-template>{% include "rendering_extensions/requirement_row.html" with row=form.mod_forms.empty_form kind="mod" %}</template>
+      <button class="btn btn-outline btn-sm mt-3" type="button" data-add-requirement>Add Required Mod</button>
+    </div>
+  </section>
+  <section class="panel">
+    <details {% if form.is_bound %}open{% endif %}>
+      <summary class="cursor-pointer font-semibold">Optional package dependencies and conflicts</summary>
+      <p class="form-help mt-3">Files bundled in this release do not need separate package dependencies. Add a requirement only when users must enable another catalog package.</p>
+      <div class="mt-4" data-requirement-formset>
+        {{ form.package_forms.management_form }}{{ form.package_forms.non_form_errors }}
+        <div class="space-y-3" data-requirement-rows>{% for row in form.package_forms %}{% include "rendering_extensions/requirement_row.html" with kind="package" %}{% endfor %}</div>
+        <template data-requirement-template>{% include "rendering_extensions/requirement_row.html" with row=form.package_forms.empty_form kind="package" %}</template>
+        <button class="btn btn-outline btn-sm mt-3" type="button" data-add-requirement>Add Required Package</button>
+      </div>
+      <div class="mt-4">{% include "rendering_extensions/field.html" with field=form.conflicting_packages only %}</div>
+    </details>
+  </section>
+  <section class="panel"><h2>Coverage and Testing</h2><div class="form-grid mt-4">
+    {% include "rendering_extensions/field.html" with field=form.notes only %}
+    {% include "rendering_extensions/field.html" with field=form.tested_combinations only %}
+  </div></section>
+  <button class="btn btn-primary" type="submit">{% icon "save" %} Register Release</button>
+</form>
+<script>
+  document.querySelectorAll('[data-requirement-formset]').forEach(function (section) {
+    section.querySelector('[data-add-requirement]').addEventListener('click', function () {
+      var total = section.querySelector('input[name$="-TOTAL_FORMS"]');
+      var rows = section.querySelector('[data-requirement-rows]');
+      var template = section.querySelector('[data-requirement-template]');
+      rows.insertAdjacentHTML('beforeend', template.innerHTML.replace(/__prefix__/g, total.value));
+      total.value = Number(total.value) + 1;
+    });
+  });
+</script>
+{% endblock %}

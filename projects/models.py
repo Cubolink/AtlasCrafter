@@ -161,6 +161,8 @@ class Project(TimeStampedModel):
         related_name="visible_in_projects",
         blank=True,
     )
+    restrict_extensions = models.BooleanField(default=False)
+    allowed_extensions = models.ManyToManyField("rendering_extensions.ExtensionFamily", blank=True)
 
     class Meta:
         ordering = ["name"]
@@ -311,6 +313,9 @@ class Render(TimeStampedModel):
     )
     custom_mods_path = models.CharField(max_length=1024, blank=True)
     minecraft_version_override = models.CharField(max_length=40, blank=True)
+    disabled_extensions = models.ManyToManyField("rendering_extensions.ExtensionFamily", blank=True)
+    terrain_extension_fingerprint = models.CharField(max_length=64, blank=True, editable=False)
+    extension_runtime_enabled = models.BooleanField(default=False, editable=False)
     sky_color = models.CharField(
         max_length=7,
         default="#7dabff",

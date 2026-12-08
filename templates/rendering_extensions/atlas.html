@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% load icons %}
+{% block title %}{{ atlas.display_name }} Extensions - AtlasCrafter{% endblock %}
+{% block breadcrumbs %}<li><a href="{{ project.get_absolute_url }}">{{ project.name }}</a></li><li><a href="{% url 'atlas_detail' atlas.id %}">{{ atlas.display_name }}</a></li><li>Rendering Extensions</li>{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="page-kicker">{{ atlas.display_name }}</p><h1>{% icon "package-open" "icon-heading" %}Rendering Extensions</h1><p class="muted">Renders inherit these exact releases and may disable individual extensions.</p></div><a class="btn btn-ghost btn-sm" href="{% url 'atlas_detail' atlas.id %}">Back to Atlas</a></div>
+{% if can_manage_project %}
+<section class="panel">
+  {% if suggestions %}<p class="mb-4">Detected mod resources suggest: {% for family in suggestions %}{{ family.name }}{% if not forloop.last %}, {% endif %}{% endfor %}. Check the supported versions and limitations before enabling.</p>{% endif %}
+  <form method="post">{% csrf_token %}{{ form.as_p }}{% if form.fields %}<button class="btn btn-primary" type="submit">Save Extensions</button>{% else %}<p class="muted">No extensions are available for this Project.</p>{% endif %}</form>
+</section>
+{% endif %}
+<section class="panel"><h2>Selected releases</h2>
+{% for selection in selections %}<article class="mt-4"><h3>{{ selection.family.name }} - {{ selection.release.version }}</h3><p class="whitespace-pre-wrap">{{ selection.release.notes }}</p>{% if selection.release.tested_combinations %}<p>Tested combinations: {{ selection.release.tested_combinations }}</p>{% endif %}<h4>Declared compatibility</h4>{% include "rendering_extensions/compatibility.html" with compatibility=selection.release.compatibility only %}</article>{% empty %}<p class="muted">No rendering extensions enabled.</p>{% endfor %}</section>
+{% for item in render_plans %}<section class="panel"><h2><a href="{% url 'render_viewer' item.render.id %}">{{ item.render.display_name }}</a></h2>{% include "rendering_extensions/status.html" with extension_status=item.plan only %}</section>{% endfor %}
+{% endblock %}

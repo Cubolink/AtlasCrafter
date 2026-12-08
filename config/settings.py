@@ -77,6 +77,7 @@ INSTALLED_APPS = [
     'accounts',
     'projects',
     'bluemap_configs',
+    'rendering_extensions',
     'renders',
     'schedules',
     'viewer',
@@ -216,6 +217,7 @@ BLUEMAP_RESOURCE_SOURCES_DIR = env_path(
 BLUEMAP_CONFIG_DIR = env_path('BLUEMAP_CONFIG_DIR', BASE_DIR / 'data' / 'bluemap' / 'config')
 BLUEMAP_WEBROOT_DIR = env_path('BLUEMAP_WEBROOT_DIR', BASE_DIR / 'data' / 'bluemap' / 'web')
 BLUEMAP_TMP_DIR = env_path('BLUEMAP_TMP_DIR', BASE_DIR / 'data' / 'tmp')
+BLUEMAP_EXTENSIONS_DIR = env_path('BLUEMAP_EXTENSIONS_DIR', BASE_DIR / 'data' / 'extensions')
 BLUEMAP_CLI_PATH = os.getenv('BLUEMAP_CLI_PATH', 'bluemap')
 BLUEMAP_JAVA_PATH = os.getenv('BLUEMAP_JAVA_PATH', 'java')
 BLUEMAP_RENDER_TIMEOUT_SECONDS = int(os.getenv('BLUEMAP_RENDER_TIMEOUT_SECONDS', '0'))

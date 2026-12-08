@@ -25,14 +25,14 @@ def protected_render_asset(request, render_id: int, asset_path: str):
         get_object_or_404(ProjectMembership, user=request.user, project=render_obj.project)
 
     safe_path = PurePosixPath(asset_path)
-    if safe_path.is_absolute() or ".." in safe_path.parts:
+    if safe_path.is_absolute() or ".." in safe_path.parts or (safe_path.parts and safe_path.parts[0] == "viewers"):
         raise Http404("Asset not found")
     if is_other_map_asset(safe_path, render_obj):
         raise Http404("Asset not found")
     if safe_path == PurePosixPath("settings.json"):
         return scoped_viewer_settings(render_obj)
 
-    asset_file = settings.BLUEMAP_WEBROOT_DIR / safe_path.as_posix()
+    asset_file = viewer_asset_root(render_obj, safe_path) / safe_path.as_posix()
     compressed_asset_file = asset_file.with_name(f"{asset_file.name}.gz")
     if settings.DEBUG:
         if not asset_file.is_file() and compressed_asset_file.is_file():
@@ -48,7 +48,7 @@ def protected_render_asset(request, render_id: int, asset_path: str):
         return response
 
     internal_root = settings.INTERNAL_ACCEL_ROOT.rstrip("/")
-    internal_path = safe_path.as_posix()
+    internal_path = asset_file.relative_to(settings.BLUEMAP_WEBROOT_DIR).as_posix()
     if not asset_file.is_file() and compressed_asset_file.is_file():
         asset_file = compressed_asset_file
     if not asset_file.is_file():
@@ -77,7 +77,7 @@ def is_other_map_asset(safe_path: PurePosixPath, render_obj: Render) -> bool:
 
 
 def scoped_viewer_settings(render_obj: Render):
-    settings_file = settings.BLUEMAP_WEBROOT_DIR / "settings.json"
+    settings_file = viewer_asset_root(render_obj, PurePosixPath("settings.json")) / "settings.json"
     if not settings_file.is_file():
         raise Http404("Asset not found")
 
@@ -92,6 +92,13 @@ def scoped_viewer_settings(render_obj: Render):
     viewer_settings["mapDataRoot"] = protected_map_root
     viewer_settings["liveDataRoot"] = protected_map_root
     return JsonResponse(viewer_settings)
+
+
+def viewer_asset_root(render_obj, safe_path):
+    if render_obj.extension_runtime_enabled and (not safe_path.parts or safe_path.parts[0] != "maps"):
+        from rendering_extensions.runtime import viewer_directory
+        return viewer_directory(render_obj)
+    return settings.BLUEMAP_WEBROOT_DIR
 
 
 def resolve_viewer_map_id(render_obj: Render, viewer_settings: dict) -> str:

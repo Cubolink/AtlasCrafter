@@ -40,6 +40,7 @@
     </article>
 
   {% if request.user.is_superuser %}
+    <article class="panel"><h2>{% icon "package-open" "icon-heading" %}Rendering Extensions</h2><p class="muted">Manage approved rendering addons, resource packs, and installed releases.</p><div class="mt-4"><a class="btn btn-outline btn-sm" href="{% url 'extension_catalog' %}">Manage Rendering Extensions</a></div></article>
     <article class="panel">
       <div>
         <h2>{% icon "file-cog" "icon-heading" %}BlueMap Profiles</h2>

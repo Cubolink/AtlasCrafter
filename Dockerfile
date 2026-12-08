@@ -13,6 +13,7 @@ COPY projects ./projects
 COPY viewer ./viewer
 COPY renders ./renders
 COPY bluemap_configs ./bluemap_configs
+COPY rendering_extensions ./rendering_extensions
 RUN npm run build:css
 
 
@@ -38,7 +39,7 @@ COPY . .
 COPY --from=frontend /app/assets/static/css/app.css /app/assets/static/css/app.css
 COPY --from=frontend /app/node_modules/lucide-static/icons /app/node_modules/lucide-static/icons
 
-RUN mkdir -p /app/data/source-worlds /app/data/resource-sources /app/data/bluemap/config /app/data/bluemap/web /app/data/tmp /app/bin
+RUN mkdir -p /app/data/source-worlds /app/data/resource-sources /app/data/extensions /app/data/bluemap/config /app/data/bluemap/web /app/data/tmp /app/bin
 RUN python manage.py collectstatic --noinput
 
 EXPOSE 8000

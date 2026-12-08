@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% load icons %}
+{% block title %}{{ title }} - AtlasCrafter{% endblock %}
+{% block breadcrumbs %}<li><a href="{% url 'extension_catalog' %}">Rendering Extensions</a></li><li>{{ title }}</li>{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="page-kicker">{% if editing %}Package settings{% else %}Step 1 of 2{% endif %}</p><h1>{% icon "package-plus" "icon-heading" %}{{ title }}</h1><p class="muted">A package is a named rendering capability, such as Create support. Each release bundles the addon and resource files needed for that capability.</p></div><a class="btn btn-ghost btn-sm" href="{% url 'extension_catalog' %}">Back to Catalog</a></div>
+<section class="panel">
+  <form method="post">{% csrf_token %}
+    {{ form.non_field_errors }}
+    <div class="form-grid">
+      {% include "rendering_extensions/field.html" with field=form.name only %}
+      {% include "rendering_extensions/field.html" with field=form.description only %}
+      {% include "rendering_extensions/field.html" with field=form.is_available only %}
+    </div>
+    <details class="mt-5" {% if form.slug.errors or form.upstream_url.errors %}open{% endif %}>
+      <summary class="cursor-pointer font-semibold">Optional package details</summary>
+      <div class="form-grid mt-4">
+        {% include "rendering_extensions/field.html" with field=form.slug only %}
+        {% include "rendering_extensions/field.html" with field=form.upstream_url only %}
+      </div>
+    </details>
+    <button class="btn btn-primary mt-5" type="submit">{% if editing %}Save Package{% else %}Create Package and Add Release{% endif %}</button>
+  </form>
+</section>
+{% endblock %}

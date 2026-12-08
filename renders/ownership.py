@@ -52,3 +52,11 @@ class RenderJobLock:
     def inherited_fds(self):
         # A surviving Linux child must keep the ownership lock if its worker crashes.
         return (self.file.fileno(),) if os.name == "posix" and self.file is not None else ()
+
+
+class RenderExecutionLock(RenderJobLock):
+    """Different jobs must never mutate the same Render's runtime concurrently."""
+
+    def __init__(self, render_id):
+        super().__init__(render_id)
+        self.path = self.path.with_name(f"render-{render_id}.lock")

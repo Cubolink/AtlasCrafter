@@ -11,6 +11,7 @@ from django.views.decorators.http import require_POST
 
 from accounts.models import ProjectMembership
 from renders.models import RenderJob
+from rendering_extensions.runtime import extension_status
 from renders.services import (
     ACTIVE_RENDER_STATUSES,
     RenderConfigurationError,
@@ -573,6 +574,7 @@ def edit_render(request, render_id: int):
             "resource_fields": [form[field] for field in RENDER_RESOURCE_FIELDS],
             "advanced_fields": [form[field] for field in RENDER_ADVANCED_FIELDS],
             "effective_resource_summary": effective_resource_summary(render_obj),
+            "extension_status": extension_status(render_obj),
             "allow_custom_resource_paths": allow_custom_paths,
             "config_content": preview_render_config(render_obj)[1],
             "render_preset_defaults": RENDER_PRESET_DEFAULTS,

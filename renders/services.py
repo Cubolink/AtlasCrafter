@@ -22,7 +22,7 @@ from projects.models import Render
 from projects.markers import build_marker_snapshot
 from projects.world_discovery import detect_server_minecraft_version, world_folder_exists
 from .models import RenderJob, RenderLogChunk
-from .ownership import RenderJobLock
+from .ownership import RenderExecutionLock, RenderJobLock
 from .processes import requested_job_status, run_bluemap_process
 
 
@@ -80,7 +80,10 @@ def write_render_config(
     marker_snapshot=None,
     frozen_content=None,
 ) -> Path:
-    ensure_bluemap_runtime_config()
+    directory = render_config.config_directory()
+    from rendering_extensions.runtime import viewer_directory
+    webroot = viewer_directory(render_config.render) if directory != settings.BLUEMAP_CONFIG_DIR else settings.BLUEMAP_WEBROOT_DIR
+    ensure_bluemap_runtime_config(directory, webroot=webroot)
     path = render_config.config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -108,18 +111,20 @@ def write_render_config(
     return path
 
 
-def ensure_bluemap_runtime_config() -> None:
-    settings.BLUEMAP_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+def ensure_bluemap_runtime_config(config_dir=None, *, webroot=None) -> None:
+    config_dir = config_dir or settings.BLUEMAP_CONFIG_DIR
+    webroot = webroot or settings.BLUEMAP_WEBROOT_DIR
+    config_dir.mkdir(parents=True, exist_ok=True)
     settings.BLUEMAP_WEBROOT_DIR.mkdir(parents=True, exist_ok=True)
-    (settings.BLUEMAP_CONFIG_DIR / "maps").mkdir(parents=True, exist_ok=True)
-    (settings.BLUEMAP_CONFIG_DIR / "storages").mkdir(parents=True, exist_ok=True)
+    (config_dir / "maps").mkdir(parents=True, exist_ok=True)
+    (config_dir / "storages").mkdir(parents=True, exist_ok=True)
 
     write_managed_file(
-        settings.BLUEMAP_CONFIG_DIR / "webapp.conf",
+        config_dir / "webapp.conf",
         (
             "## Managed by AtlasCrafter\n"
             "enabled: true\n"
-            f'webroot: "{settings.BLUEMAP_WEBROOT_DIR.as_posix()}"\n'
+            f'webroot: "{webroot.as_posix()}"\n'
             "update-settings-file: true\n"
             "use-cookies: true\n"
             "default-to-flat-view: false\n"
@@ -137,7 +142,7 @@ def ensure_bluemap_runtime_config() -> None:
         ),
     )
     write_managed_file(
-        settings.BLUEMAP_CONFIG_DIR / "storages" / "file.conf",
+        config_dir / "storages" / "file.conf",
         (
             "## Managed by AtlasCrafter\n"
             "storage-type: file\n"
@@ -146,11 +151,11 @@ def ensure_bluemap_runtime_config() -> None:
         ),
     )
     write_managed_file(
-        settings.BLUEMAP_CONFIG_DIR / "webserver.conf",
+        config_dir / "webserver.conf",
         (
             "## Managed by AtlasCrafter\n"
             "enabled: true\n"
-            f'webroot: "{settings.BLUEMAP_WEBROOT_DIR.as_posix()}"\n'
+            f'webroot: "{webroot.as_posix()}"\n'
             "port: 8100\n"
             "log: {\n"
             '  file: "data/logs/webserver.log"\n'
@@ -371,6 +376,8 @@ def resume_render_job(job: RenderJob, user) -> bool:
             status=RenderJob.Status.QUEUED, exit_code=None, finished_at=None, updated_at=timezone.now(),
         )
         if changed:
+            from .logs import invalidate_progress
+            invalidate_progress(job)
             RenderLogChunk.objects.create(job=job, stream="stdout", content=f"Resume requested by {user.get_username()}.")
     return bool(changed)
 
@@ -413,7 +420,22 @@ def enqueue_render(
         log_world_folder_unavailable(render, job)
         return job
 
+    from rendering_extensions.catalog import ExtensionError
+    from rendering_extensions.compatibility import selection_plan
+    from rendering_extensions.runtime import managed_render, validate_execution
+    if operation != RenderJob.Operation.MARKERS and managed_render(render):
+        render_config = get_or_create_render_config(render)
+        command = build_command(render_config, force_render=operation == RenderJob.Operation.REBUILD)
+        try:
+            validate_execution(render_config, selection_plan(render, command=command), operation)
+        except ExtensionError as exc:
+            job = RenderJob.objects.create(render=render, requested_by=requested_by, operation=operation,
+                                           status=RenderJob.Status.FAILED, finished_at=timezone.now())
+            RenderLogChunk.objects.create(job=job, stream="stderr", content=str(exc))
+            return job
+
     with transaction.atomic():
+        Render.objects.select_for_update().get(pk=render.pk)
         if RenderJob.objects.select_for_update().filter(
             render=render,
             status__in=ACTIVE_RENDER_STATUSES,
@@ -450,6 +472,7 @@ def claim_next_queued_job(max_running: int | None = None) -> RenderJob | None:
                 "requested_by",
             )
             .filter(status=RenderJob.Status.QUEUED)
+            .exclude(render__jobs__status__in=[*RUNNING_RENDER_STATUSES, RenderJob.Status.PAUSED])
             .order_by("created_at")
             .first()
         )
@@ -477,6 +500,11 @@ def execute_render_job(job: RenderJob, *, execution_lock=None, shutdown_event=No
         raise RenderConfigurationError("This Render job is already owned by a running worker.")
     job._execution_lock = execution_lock
     job._shutdown_event = shutdown_event
+    render_lock = RenderExecutionLock(job.render_id)
+    if not render_lock.acquire():
+        execution_lock.close()
+        raise RenderConfigurationError("Another worker is using this Render's execution directory.")
+    job._render_execution_lock = render_lock
     try:
         job.refresh_from_db()
         if job.status not in EXECUTABLE_JOB_STATUSES:
@@ -486,10 +514,14 @@ def execute_render_job(job: RenderJob, *, execution_lock=None, shutdown_event=No
             RenderJob.objects.filter(pk=job.pk).update(execution_token=job.execution_token)
         return _execute_render_job(job)
     finally:
+        render_lock.close()
         execution_lock.close()
 
 
 def _execute_render_job(job: RenderJob) -> RenderJob:
+    from rendering_extensions.compatibility import selection_plan
+    from rendering_extensions.runtime import config_directory, managed_render, prepare_runtime, validate_execution
+
     job.refresh_from_db()
     job.status = requested_job_status(job)
     if job.status not in EXECUTABLE_JOB_STATUSES:
@@ -498,6 +530,8 @@ def _execute_render_job(job: RenderJob) -> RenderJob:
     command = []
     rebuild_paths = []
     marker_snapshot = None
+    extension_plan = {"releases": [], "errors": [], "warnings": [], "environment": {}, "fingerprint": ""}
+    managed_execution = False
     try:
         if job.rebuild_state:
             rebuild_paths = paused_rebuild_paths(job)
@@ -518,7 +552,16 @@ def _execute_render_job(job: RenderJob) -> RenderJob:
 
         render_config = get_or_create_render_config(render)
         resuming = bool(job.command and job.execution_snapshot)
+        is_markers = job.operation == RenderJob.Operation.MARKERS
+        managed_execution = job.execution_snapshot.get("managed_extensions", False) if resuming else managed_render(render)
+        directory = config_directory(render, markers=is_markers) if managed_execution else settings.BLUEMAP_CONFIG_DIR
+        render_config._config_directory = directory
+        job._runtime_directory = directory
         if resuming:
+            extension_plan = job.execution_snapshot.get("extensions", extension_plan)
+            if managed_execution:
+                # Availability and live Atlas choices do not alter a paused job.
+                prepare_runtime(render, extension_plan, directory)
             marker_snapshot = job.execution_snapshot["marker_snapshot"]
             write_render_config(
                 render_config, job.requested_by,
@@ -531,6 +574,16 @@ def _execute_render_job(job: RenderJob) -> RenderJob:
                 command = without_force_render(command)
             RenderLogChunk.objects.create(job=job, stream="stdout", content="Resuming with this job's saved configuration and completed map tiles.")
         else:
+            command = build_marker_command(render_config) if is_markers else build_command(
+                render_config, force_render=job.operation == RenderJob.Operation.REBUILD,
+            )
+            if not is_markers:
+                extension_plan = selection_plan(render, command=command)
+                validate_execution(render_config, extension_plan, job.operation)
+            elif managed_execution and "{config_dir}" not in render_config.profile.marker_command_template:
+                raise RenderConfigurationError("This marker Profile must use {config_dir} for an addon-free marker configuration.")
+            if managed_execution:
+                prepare_runtime(render, extension_plan, directory)
             marker_snapshot = build_marker_snapshot(render)
             config_path = write_render_config(
                 render_config, job.requested_by, marker_snapshot=marker_snapshot,
@@ -538,11 +591,14 @@ def _execute_render_job(job: RenderJob) -> RenderJob:
             job.execution_snapshot = {
                 "config_content": config_path.read_text(encoding="utf-8"),
                 "marker_snapshot": marker_snapshot,
+                "extensions": extension_plan,
+                "managed_extensions": managed_execution,
             }
-            if job.operation == RenderJob.Operation.MARKERS:
-                command = build_marker_command(render_config)
-            else:
-                command = build_command(render_config, force_render=job.operation == RenderJob.Operation.REBUILD)
+            for warning in extension_plan["warnings"]:
+                RenderLogChunk.objects.create(job=job, stream="stderr", content=f"Extension compatibility: {warning}")
+            if extension_plan["releases"]:
+                summary = ", ".join(f"{item['name']} {item['version']}" for item in extension_plan["releases"])
+                RenderLogChunk.objects.create(job=job, stream="stdout", content=f"Rendering extensions: {summary}")
         settings.BLUEMAP_TMP_DIR.mkdir(parents=True, exist_ok=True)
         process_env = os.environ.copy()
         process_env["TMP"] = str(settings.BLUEMAP_TMP_DIR)
@@ -630,6 +686,10 @@ def _execute_render_job(job: RenderJob) -> RenderJob:
                 render.save(
                     update_fields=["published_marker_snapshot", "markers_published_at", "updated_at"],
                 )
+                if job.operation != RenderJob.Operation.MARKERS:
+                    render.terrain_extension_fingerprint = extension_plan["fingerprint"]
+                    render.extension_runtime_enabled = managed_execution
+                    render.save(update_fields=["terrain_extension_fingerprint", "extension_runtime_enabled", "updated_at"])
             job.finished_at = None if job.status == RenderJob.Status.PAUSED else timezone.now()
             job.save(update_fields=["status", "exit_code", "finished_at", "rebuild_state", "updated_at"])
 

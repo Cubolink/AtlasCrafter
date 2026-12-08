@@ -18,6 +18,7 @@ Give your community a place to explore its worlds, and your administrators a UI 
 - **Manage map markers.** Create points of interest, styled labels, lines, areas, and volumes alongside the published map. Prepare drafts and publish marker changes separately from terrain renders.
 - **Control who can see and manage maps.** Assign administrators and read-only users per Project. Access checks cover both viewer pages and map assets.
 - **Use modded world resources.** Discover server folders and register reusable mod/resource sources for BlueMap.
+- **Choose rendering extensions.** Register approved addon/resource releases centrally, select versions per Atlas, and disable inherited extensions per Render. See [rendering extensions](docs/RENDERING_EXTENSIONS.md).
 
 AtlasCrafter runs independently of your Minecraft server manager. It uses the **standalone BlueMap CLI** to read world files and generate maps; BlueMap provides the renderer and interactive viewer. Source worlds and resource folders are mounted read-only in the included Docker setup.
 

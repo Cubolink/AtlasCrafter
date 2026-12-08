@@ -14,6 +14,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from .models import RenderJob, RenderLogChunk
+from .logs import begin_attempt, finish_attempt
 
 
 PROCESS_POLL_SECONDS = 0.5
@@ -63,6 +64,8 @@ def run_bluemap_process(job, command, process_env) -> RenderProcessResult:
     if status == RenderJob.Status.PAUSING:
         return RenderProcessResult(None, paused=True)
 
+    begin_attempt(job)
+
     timeout = settings.BLUEMAP_RENDER_TIMEOUT_SECONDS
     stop_reason = None
     stop_started = None
@@ -88,19 +91,20 @@ def run_bluemap_process(job, command, process_env) -> RenderProcessResult:
                         data = reader.read(LOG_CHUNK_BYTES)
                         content = decoders[stream].decode(data, final=final and not data)
                         if content:
-                            RenderLogChunk.objects.create(job=job, stream=stream, content=content)
+                            RenderLogChunk.objects.create(job=job, stream=stream, content=content, origin="process")
                         if not final or not data:
                             break
 
             process = subprocess.Popen(
                 command,
-                cwd=settings.BLUEMAP_CONFIG_DIR,
+                cwd=getattr(job, "_runtime_directory", settings.BLUEMAP_CONFIG_DIR),
                 stdin=subprocess.DEVNULL,
                 stdout=writers["stdout"],
                 stderr=writers["stderr"],
                 env=process_env,
                 start_new_session=os.name == "posix",
-                pass_fds=job._execution_lock.inherited_fds() if hasattr(job, "_execution_lock") else (),
+                pass_fds=(job._execution_lock.inherited_fds() if hasattr(job, "_execution_lock") else ())
+                + (job._render_execution_lock.inherited_fds() if hasattr(job, "_render_execution_lock") else ()),
             )
             started = time.monotonic()
             try:
@@ -154,6 +158,7 @@ def run_bluemap_process(job, command, process_env) -> RenderProcessResult:
                 if stop_reason and os.name == "posix":
                     signal_render_process(process, force=True)
                 capture_logs(final=True)
+                finish_attempt(job)
 
     if stop_reason == "timeout":
         raise subprocess.TimeoutExpired(command, timeout)

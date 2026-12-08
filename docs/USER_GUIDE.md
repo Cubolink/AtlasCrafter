@@ -81,6 +81,24 @@ Normal `docker compose stop` and `docker compose down` request this same pause b
 
 Renders have no runtime limit by default. An explicitly configured positive `BLUEMAP_RENDER_TIMEOUT_SECONDS` applies to each uninterrupted BlueMap invocation. Job detail updates status and captured output automatically while a job is unfinished. Output is retained after failure, timeout, pause, or a stop. Scheduled execution is not implemented.
 
+### Reading job output
+
+The job detail page shows the latest output line and, when BlueMap reports it, the map's percentage and estimated remaining time. The ETA is the last estimate supplied by BlueMap, with its report time; it does not count down between reports. A map reaching 100% can still be followed by job finalization. The job status determines whether the operation actually succeeded.
+
+The **Output** panel has separate **Stdout** and **Stderr** streams and three view buttons:
+
+| View | Behavior |
+| :--- | :--- |
+| Preview | Default: the first three nonempty lines, an omitted-line indicator when needed, and the latest line. |
+| Scroll | Read output in a fixed-height, scrollable console. |
+| Expand | Read the same output expanded into the page, without an inner scrollbar. |
+
+Full output loads when you select Scroll or Expand. Page controls stay hidden when all output fits on one page. Larger histories show **Page X of Y**, arrows for the first, previous, and next pages, and **Latest page** to return to the live end. Each page holds up to 256 KiB or 1000 stored chunks; earlier pages keep their numbering as new output arrives. Reading an older page does not stop the compact live summary.
+
+In Scroll mode, **Jump to bottom** moves to the end of the current page without loading a different page. It appears when you scroll above the bottom. New lines follow automatically while you are at the bottom; reading above it keeps your position. If a new page starts while you are reading, use **Latest page** to open it.
+
+Pause retains the last reported percentage and hides its old ETA. Resume waits for a fresh report before presenting a current estimate. Resource loading, marker publication, and unrecognized BlueMap output can have no percentage; their logs and job status remain available. Older stored jobs are summarized when first opened.
+
 After an unclean container or worker interruption, the worker recovers jobs whose executions have ended. They become **Failed**, or **Canceled** if a stop was requested. Start a new job to retry; ordinary updates can reuse completed output. Cleanly paused jobs are left paused. Jobs created before ownership tracking require the [one-time recovery procedure](GETTING_STARTED.md#jobs-left-running-after-a-worker-restart).
 
 A rebuild may make the map unavailable while it runs. Restoring old output after failure does not undo saved Render settings.

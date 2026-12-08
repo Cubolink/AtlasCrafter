@@ -11,6 +11,7 @@
 {% endblock %}
 
 {% block content %}
+  <details class="panel"><summary class="cursor-pointer font-semibold">Rendering Extensions</summary><div class="mt-4">{% include "rendering_extensions/status.html" %}</div></details>
   {% if has_active_job %}
     <script>
       (function pollRenderStatus() {

@@ -460,6 +460,32 @@
     @apply grid gap-4 lg:grid-cols-2;
   }
 
+  .job-progress-summary, .job-latest-summary {
+    @apply border-t border-base-300;
+  }
+
+  .job-latest-line {
+    @apply mt-3 max-h-24 overflow-auto whitespace-pre-wrap break-words text-sm;
+  }
+
+  .job-output-console {
+    @apply m-0 rounded-lg bg-app-code p-4 font-mono text-xs leading-6 text-[color:var(--app-code-fg)];
+  }
+
+  pre.job-output-console {
+    @apply whitespace-pre-wrap break-words;
+  }
+
+  .job-output-console pre {
+    @apply m-0 rounded-none bg-transparent p-0 whitespace-pre-wrap break-words text-xs leading-6 text-inherit shadow-none;
+  }
+
+  .job-output-first { @apply max-h-28 overflow-hidden; }
+  .job-output-last { @apply max-h-20 overflow-hidden; }
+  .job-output-omitted { @apply my-3 border-y border-white/15 py-2 text-center text-xs text-slate-400; }
+  .job-output-scroll { @apply max-h-96 overflow-y-auto; }
+  .job-output-expand { @apply max-h-none overflow-visible; }
+
   .form-field {
     @apply rounded-lg border border-base-300 bg-base-100 p-4;
   }

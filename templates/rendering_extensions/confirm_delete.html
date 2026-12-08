@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% load icons %}
+{% block title %}Delete {% if is_package %}Package{% else %}Release{% endif %} - AtlasCrafter{% endblock %}
+{% block breadcrumbs %}<li><a href="{% url 'extension_catalog' %}">Rendering Extensions</a></li><li>Delete {% if is_package %}Package{% else %}Release{% endif %}</li>{% endblock %}
+{% block content %}
+<div class="page-heading"><div><h1>{% icon "trash-2" "icon-heading" %}Delete {% if is_package %}Package{% else %}Release{% endif %}</h1><p class="muted">{{ entry }}</p></div><a class="btn btn-ghost btn-sm" href="{% url 'extension_catalog' %}">Back to Catalog</a></div>
+<section class="panel"><div class="card-body gap-4">
+  {% if reasons %}
+    <h2>This {% if is_package %}package{% else %}release{% endif %} is in use</h2>
+    <p>Remove these references before deleting it:</p>
+    <ul class="list-disc space-y-2 pl-5">{% for reason in reasons %}<li>{{ reason }}</li>{% endfor %}</ul>
+  {% else %}
+    <p>Delete <strong>{{ entry }}</strong>{% if is_package and release_count %} and its {{ release_count }} unused release{{ release_count|pluralize }}{% endif %}?</p>
+    <p class="muted">Installed addon and resource files, rendered maps, and job history will be kept.</p>
+    <form method="post" class="m-0 flex flex-wrap gap-2">{% csrf_token %}
+      <button class="btn btn-error btn-sm" type="submit">{% icon "trash-2" %} Delete {% if is_package %}Package{% else %}Release{% endif %}</button>
+      <a class="btn btn-ghost btn-sm" href="{% url 'extension_catalog' %}">Cancel</a>
+    </form>
+  {% endif %}
+</div></section>
+{% endblock %}
