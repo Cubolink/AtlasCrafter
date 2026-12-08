@@ -126,6 +126,13 @@
           </fieldset>
 
           <details class="collapse collapse-arrow mt-5 rounded-lg border border-base-300 bg-base-100">
+            <summary class="collapse-title text-lg font-semibold">{% icon "package-open" "icon-heading" %}Rendering Extensions</summary>
+            <div class="collapse-content"><p class="form-help">Inherited from <a href="{% url 'atlas_extensions' render.atlas.id %}">{{ render.atlas.display_name }}</a>. Select extensions below to disable them for this Render.</p>
+              {% include "rendering_extensions/status.html" %}
+              <div class="mt-4">{{ form.disabled_extensions.label_tag }} {{ form.disabled_extensions }} {{ form.disabled_extensions.errors }}</div>
+            </div>
+          </details>
+          <details class="collapse collapse-arrow mt-5 rounded-lg border border-base-300 bg-base-100">
             <summary class="collapse-title text-lg font-semibold">{% icon "settings-2" "icon-heading" %}Advanced Settings</summary>
             <div class="collapse-content">
               <div class="form-grid pt-2">

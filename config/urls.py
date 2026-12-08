@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.contrib.auth import views as auth_views
-from django.urls import path
+from django.urls import include, path
 
 from accounts.views import (
     panel_jobs,
@@ -74,6 +74,7 @@ from viewer.views import (
 )
 
 urlpatterns = [
+    path('', include('rendering_extensions.urls')),
     path('', dashboard, name='dashboard'),
     path('admin/', admin.site.urls),
     path('login/', auth_views.LoginView.as_view(template_name='registration/login.html'), name='login'),

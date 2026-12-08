@@ -41,6 +41,10 @@
   </div>
 
   <section class="panel">
+    <a class="btn btn-outline btn-sm" href="{% url 'atlas_extensions' atlas.id %}">{% icon "package-open" %} Rendering Extensions</a>
+    <p class="muted mt-2">Choose the rendering extensions and releases inherited by this Atlas's Renders.</p>
+  </section>
+  <section class="panel">
     <div class="row">
       <h2>{% icon "layers" "icon-heading" %}Renders</h2>
       {% if can_manage_project %}

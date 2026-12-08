@@ -17,6 +17,7 @@
   </div>
 
   <section class="panel">
+    <a class="btn btn-outline btn-sm" href="{% url 'atlas_extensions' atlas.id %}">Configure Rendering Extensions</a>
     <p class="muted">{{ atlas.project.name }} / {{ atlas.world_folder.source_path }}</p>
     <form method="post">
       {% csrf_token %}

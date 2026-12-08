@@ -192,11 +192,16 @@ class ProjectManageForm(forms.ModelForm):
             "is_active",
             "default_bluemap_profile",
             "visible_worlds",
+            "restrict_extensions",
+            "allowed_extensions",
         ]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["is_active"].label = "Active (not archived)"
+        self.fields["restrict_extensions"].label = "Restrict available rendering extensions"
+        self.fields["allowed_extensions"].widget = forms.CheckboxSelectMultiple()
+        self.fields["allowed_extensions"].help_text = "Used only when restricted. Choose extension families; Atlases choose their versions."
         if self.instance.pk:
             self.fields["visible_worlds"].queryset = WorldFolder.objects.filter(
                 Q(is_active=True) | Q(visible_in_projects=self.instance),
@@ -385,11 +390,18 @@ class RenderEditForm(forms.ModelForm):
             "enable_free_flight_view",
             "enable_hires",
             "ignore_missing_light_data",
+            "disabled_extensions",
         ]
 
     def __init__(self, *args, allow_custom_paths=False, **kwargs):
         self.allow_custom_paths = allow_custom_paths
         super().__init__(*args, **kwargs)
+        from rendering_extensions.models import ExtensionFamily
+        self.fields["disabled_extensions"].queryset = ExtensionFamily.objects.filter(
+            pk__in=self.instance.atlas.extension_selections.values("family_id"),
+        ) if self.instance.atlas_id else ExtensionFamily.objects.none()
+        self.fields["disabled_extensions"].widget = forms.CheckboxSelectMultiple()
+        self.fields["disabled_extensions"].label = "Disable inherited extensions for this Render"
         apply_render_form_attrs(self.fields)
         self.fields["resource_source"].queryset = MinecraftResourceSource.objects.filter(
             is_active=True
@@ -527,6 +539,7 @@ class RenderEditForm(forms.ModelForm):
         render.render_mask = self.build_render_mask()
         if commit:
             render.save()
+            self.save_m2m()
         return render
 
     def build_start_position(self):

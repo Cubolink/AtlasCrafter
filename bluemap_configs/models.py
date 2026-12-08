@@ -79,6 +79,7 @@ class BlueMapRenderConfig(models.Model):
         return f"Config for {self.render}"
 
     def context(self, marker_snapshot=None) -> dict[str, str]:
+        from rendering_extensions.runtime import viewer_directory
         render = self.render
         return {
             "project": render.project.name,
@@ -109,13 +110,20 @@ class BlueMapRenderConfig(models.Model):
             "ignore_missing_light_data": hocon_bool(render.ignore_missing_light_data),
             "marker_sets": format_marker_sets(render, marker_snapshot),
             "bluemap_cli": settings.BLUEMAP_CLI_PATH,
-            "config_dir": settings.BLUEMAP_CONFIG_DIR.as_posix(),
+            "config_dir": self.config_directory().as_posix(),
             "config_file": self.config_path().as_posix(),
-            "webroot_dir": settings.BLUEMAP_WEBROOT_DIR.as_posix(),
+            "webroot_dir": (viewer_directory(render) if self.config_directory() != settings.BLUEMAP_CONFIG_DIR else settings.BLUEMAP_WEBROOT_DIR).as_posix(),
         }
 
+    def config_directory(self) -> Path:
+        from rendering_extensions.runtime import config_directory, managed_render
+
+        if hasattr(self, "_config_directory"):
+            return self._config_directory
+        return config_directory(self.render) if managed_render(self.render) else settings.BLUEMAP_CONFIG_DIR
+
     def config_path(self) -> Path:
-        return settings.BLUEMAP_CONFIG_DIR / "maps" / f"{self.render.bluemap_map_id}.conf"
+        return self.config_directory() / "maps" / f"{self.render.bluemap_map_id}.conf"
 
     def generate_content(self, marker_snapshot=None) -> str:
         header = (

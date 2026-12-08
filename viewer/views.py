@@ -10,6 +10,7 @@ from accounts.models import ProjectMembership
 from projects.models import Render
 from projects.permissions import can_manage_project
 from renders.models import RenderJob
+from rendering_extensions.runtime import extension_status
 from renders.services import (
     ACTIVE_RENDER_STATUSES,
     STOPPABLE_RENDER_STATUSES,
@@ -72,6 +73,7 @@ def render_viewer(request, render_id: int):
             "active_job": active_job,
             "has_active_job": active_job is not None,
             "render_output_exists": render_output_exists(render_obj),
+            "extension_status": extension_status(render_obj),
         },
     )
 
@@ -110,8 +112,7 @@ def trigger_render(request, render_id: int):
         messages.error(
             request,
             (
-                f"Render job #{job.id} failed before queueing because the Minecraft "
-                "world folder is archived or missing."
+                f"Render job #{job.id} failed preflight. Open its logs for details."
             ),
         )
     else:
@@ -139,8 +140,7 @@ def rebuild_render(request, render_id: int):
         messages.error(
             request,
             (
-                f"Rebuild job #{job.id} failed before queueing because the Minecraft "
-                "world folder is archived or missing."
+                f"Rebuild job #{job.id} failed preflight. Open its logs for details."
             ),
         )
     else:

@@ -45,6 +45,12 @@
       </p>
 
       <section>
+        <h2>{% icon "package-open" "icon-heading" %}Rendering Extension Availability</h2>
+        <p>{{ form.restrict_extensions.label_tag }} {{ form.restrict_extensions }} {{ form.restrict_extensions.errors }}</p>
+        <p class="form-help">By default, this Project uses the server catalog. Restrict it to selected families below if needed; Atlases choose versions.</p>
+        {{ form.allowed_extensions }} {{ form.allowed_extensions.errors }}
+      </section>
+      <section>
         <h2>{% icon "globe-2" "icon-heading" %}Visible World Folders</h2>
         {% if worlds %}
           <ul>

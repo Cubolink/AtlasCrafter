@@ -94,13 +94,14 @@ def run_bluemap_process(job, command, process_env) -> RenderProcessResult:
 
             process = subprocess.Popen(
                 command,
-                cwd=settings.BLUEMAP_CONFIG_DIR,
+                cwd=getattr(job, "_runtime_directory", settings.BLUEMAP_CONFIG_DIR),
                 stdin=subprocess.DEVNULL,
                 stdout=writers["stdout"],
                 stderr=writers["stderr"],
                 env=process_env,
                 start_new_session=os.name == "posix",
-                pass_fds=job._execution_lock.inherited_fds() if hasattr(job, "_execution_lock") else (),
+                pass_fds=(job._execution_lock.inherited_fds() if hasattr(job, "_execution_lock") else ())
+                + (job._render_execution_lock.inherited_fds() if hasattr(job, "_render_execution_lock") else ()),
             )
             started = time.monotonic()
             try:

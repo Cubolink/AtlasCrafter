@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% load icons %}
+{% block title %}Rendering Extensions - AtlasCrafter{% endblock %}
+{% block breadcrumbs %}<li><a href="{% url 'panel_settings' %}">Panel Settings</a></li><li>Rendering Extensions</li>{% endblock %}
+{% block content %}
+<div class="page-heading"><div><p class="page-kicker">Administration</p><h1>{% icon "package-open" "icon-heading" %}Rendering Extensions</h1><p class="muted">Create packages such as Create support, add releases containing installed addon and resource files, then enable a release on an Atlas.</p></div><a class="btn btn-primary btn-sm" href="{% url 'extension_create' %}">{% icon "plus" %} Create Package</a></div>
+<section class="panel">
+  <div class="card-body gap-4 p-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <p class="muted">Find installed addons and resource packs.</p>
+      <a class="btn btn-primary btn-sm inline-flex w-auto shrink-0 items-center justify-center gap-2 leading-none" href="{% url 'extension_catalog' %}?scan=1">{% icon "scan-search" %}<span>Scan Extension Files</span></a>
+    </div>
+    {% if inventory %}
+    <div class="border-t border-base-300 pt-4">
+  <h2 class="text-base">Scan results <span class="badge badge-outline">{{ inventory.files|length }} files</span></h2>
+  <p class="form-help mt-1">Choose a folder to create a package or add a release.</p>
+  {% for issue in inventory.issues %}<p class="text-warning mb-2">{{ issue }}</p>{% endfor %}
+  {% for group in file_groups %}
+    <article class="mt-4 rounded-lg border border-base-300 p-4">
+      <h3 class="break-all">{{ group.folder|default:"Extension root" }}</h3>
+      <div class="table-wrap mt-3"><table><thead><tr><th>File</th><th>Type</th><th>Detected version</th><th>Catalog</th></tr></thead><tbody>
+        {% for file in group.files %}<tr><td class="break-all">{{ file.name }}{% if file.addon_id %}<span class="muted block">{{ file.addon_id }}</span>{% endif %}</td><td>{{ file.kind_label }}</td><td>{{ file.version|default:"Unknown" }}</td><td>{% if file.registered %}Used by a release{% else %}Not registered{% endif %}</td></tr>{% endfor %}
+      </tbody></table></div>
+      <div class="mt-4 flex flex-wrap items-start gap-3">
+        <a class="btn btn-outline btn-sm" href="{% url 'extension_create' %}?folder={{ group.folder|urlencode }}">{% icon "package-plus" %} Create Package with These Files</a>
+        {% if families %}<details><summary class="cursor-pointer font-semibold">Add to an existing package</summary><ul class="mt-2 space-y-2">{% for family in families %}<li><a class="action-link" href="{% url 'extension_release_create' family.id %}?folder={{ group.folder|urlencode }}">{{ family.name }} - Add Release</a></li>{% endfor %}</ul></details>{% endif %}
+      </div>
+    </article>
+  {% empty %}<p class="muted">No addon archives or resource packs found. Install files in the configured extension folder and scan again.</p>{% endfor %}
+    </div>
+    {% endif %}
+  </div>
+</section>
+<div class="mb-4"><h2>Extension Packages</h2><p class="muted">A package names a capability. Its releases record the exact files and declared compatibility offered to Atlases.</p></div>
+{% for family in families %}
+<section class="panel">
+  <div class="row"><h2>{{ family.name }} {% if not family.is_available %}<span class="badge">Unavailable</span>{% endif %}</h2><div class="flex flex-wrap gap-2"><a class="btn btn-outline btn-sm" href="{% url 'extension_edit' family.id %}">Edit</a><a class="btn btn-outline btn-sm" href="{% url 'extension_release_create' family.id %}">Register Release</a><a class="btn btn-outline btn-error btn-sm" href="{% url 'extension_delete' family.id %}">{% icon "trash-2" %} Delete Package</a></div></div>
+  <p>{{ family.description }}</p>{% if family.upstream_url %}<p><a href="{{ family.upstream_url }}" rel="noopener noreferrer">Upstream project</a></p>{% endif %}
+  {% for release in family.releases.all %}
+  <details class="mt-4 rounded-lg border border-base-300 p-4"><summary class="cursor-pointer font-semibold">{{ release.version }} — {% if release.is_available %}Available{% else %}Unavailable{% endif %}</summary>
+    <p class="mt-3 whitespace-pre-wrap">{{ release.notes }}</p>
+    <h3>Declared compatibility</h3>{% include "rendering_extensions/compatibility.html" with compatibility=release.compatibility only %}
+    {% if release.tested_combinations %}<h3>Tested combinations</h3><p class="whitespace-pre-wrap">{{ release.tested_combinations }}</p>{% endif %}
+    <h3>Registered artifacts</h3><ul>{% for artifact in release.artifacts %}<li class="break-all">{{ artifact.kind }}: {{ artifact.path }}<br><small>SHA-256 {{ artifact.sha256 }}</small></li>{% endfor %}</ul>
+    {% if release.dependencies %}<h3>Required packages</h3><ul>{% for identifier, requirement in release.dependencies.items %}<li>{{ identifier }}: {{ requirement }}</li>{% endfor %}</ul>{% endif %}{% if release.conflicts %}<p>Conflicts: {{ release.conflicts|join:", " }}</p>{% endif %}
+    <div class="mt-4 flex flex-wrap items-center gap-2">
+      <form method="post" action="{% url 'extension_release_toggle' release.id %}" class="m-0">{% csrf_token %}<button class="btn btn-outline btn-sm" type="submit">{% if release.is_available %}Withdraw Availability{% else %}Make Available{% endif %}</button></form>
+      <a class="btn btn-outline btn-error btn-sm" href="{% url 'extension_release_delete' release.id %}">{% icon "trash-2" %} Delete Release</a>
+    </div>
+  </details>
+  {% empty %}<p class="muted mt-4">No releases registered.</p>{% endfor %}
+</section>
+{% empty %}<section class="panel"><p>No packages yet. Scan installed files to start a package, or choose Create Package and select its files in the next step.</p></section>{% endfor %}
+{% endblock %}

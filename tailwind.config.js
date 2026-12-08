@@ -20,6 +20,7 @@ module.exports = {
     "./viewer/**/*.py",
     "./renders/**/*.py",
     "./bluemap_configs/**/*.py",
+    "./rendering_extensions/**/*.py",
   ],
   safelist: [
     "status-queued",

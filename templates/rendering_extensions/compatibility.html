@@ -1,0 +1,8 @@
+{% if compatibility %}
+<ul class="space-y-1">
+  {% if compatibility.bluemap %}<li>BlueMap: {{ compatibility.bluemap }}</li>{% endif %}
+  {% if compatibility.minecraft %}<li>Minecraft: {{ compatibility.minecraft }}</li>{% endif %}
+  {% if compatibility.loaders %}<li>Mod loaders: {{ compatibility.loaders|join:", " }}</li>{% endif %}
+  {% for identifier, requirement in compatibility.mods.items %}<li>Mod {{ identifier }}: {{ requirement }}</li>{% endfor %}
+</ul>
+{% else %}<p class="muted">No compatibility requirements declared. Check the package notes before using it.</p>{% endif %}
