@@ -376,6 +376,8 @@ def resume_render_job(job: RenderJob, user) -> bool:
             status=RenderJob.Status.QUEUED, exit_code=None, finished_at=None, updated_at=timezone.now(),
         )
         if changed:
+            from .logs import invalidate_progress
+            invalidate_progress(job)
             RenderLogChunk.objects.create(job=job, stream="stdout", content=f"Resume requested by {user.get_username()}.")
     return bool(changed)
 

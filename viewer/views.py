@@ -10,6 +10,8 @@ from accounts.models import ProjectMembership
 from projects.models import Render
 from projects.permissions import can_manage_project
 from renders.models import RenderJob
+from renders.logs import public_summary
+from .log_output import log_page, page_info
 from rendering_extensions.runtime import extension_status
 from renders.services import (
     ACTIVE_RENDER_STATUSES,
@@ -150,8 +152,8 @@ def rebuild_render(request, render_id: int):
 
 @login_required
 def render_job_detail(request, job_id: int):
-    job = get_visible_job_or_404(request, job_id)
-    log_chunks = list(job.log_chunks.all())
+    job = get_visible_job_or_404(request, job_id, include_logs=False)
+    initial_status = job_status_payload(job, request.user)
     can_control_job = user_can_trigger_render(request.user, job.render)
     return render(
         request,
@@ -165,8 +167,8 @@ def render_job_detail(request, job_id: int):
             "can_pause_job": job.status == RenderJob.Status.RUNNING and can_control_job,
             "can_resume_job": job.status == RenderJob.Status.PAUSED and can_control_job,
             "job_is_active": job.status in ACTIVE_RENDER_STATUSES,
-            "log_chunks": log_chunks,
-            "last_log_id": max((chunk.pk for chunk in log_chunks), default=0),
+            "summary": initial_status["summary"],
+            "initial_status": initial_status,
         },
     )
 
@@ -178,9 +180,26 @@ def render_job_status(request, job_id: int):
         after = max(0, int(request.GET.get("after", "0")))
     except ValueError:
         return JsonResponse({"error": "Invalid log cursor."}, status=400)
-    chunks = list(job.log_chunks.filter(pk__gt=after).order_by("pk")[:101])
-    can_control_job = user_can_trigger_render(request.user, job.render)
+    output_stream = request.GET.get("output_stream")
+    if output_stream is not None and output_stream not in {"stdout", "stderr"}:
+        return JsonResponse({"error": "Invalid output stream."}, status=400)
+    chunks = list(job.log_chunks.filter(pk__gt=after).order_by("pk")[:101]) if request.GET.get("include_logs", "1") != "0" else []
     response = JsonResponse({
+        **job_status_payload(job, request.user),
+        "output_paging": page_info(job, output_stream) if output_stream else None,
+        "has_more_logs": len(chunks) > 100,
+        "logs": [{
+            "id": chunk.pk, "stream": chunk.stream, "content": chunk.content,
+            "created_at": chunk.created_at.isoformat(), "origin": chunk.origin,
+        } for chunk in chunks[:100]],
+    })
+    response["Cache-Control"] = "no-store"
+    return response
+
+
+def job_status_payload(job, user):
+    can_control_job = user_can_trigger_render(user, job.render)
+    return {
         "job": {
             **serialize_job(job),
             "exit_code": job.exit_code,
@@ -192,12 +211,27 @@ def render_job_status(request, job_id: int):
         "can_stop": can_control_job and job.status in STOPPABLE_RENDER_STATUSES,
         "can_pause": can_control_job and job.status == RenderJob.Status.RUNNING,
         "can_resume": can_control_job and job.status == RenderJob.Status.PAUSED,
-        "has_more_logs": len(chunks) > 100,
-        "logs": [{
-            "id": chunk.pk, "stream": chunk.stream, "content": chunk.content,
-            "created_at": chunk.created_at.isoformat(),
-        } for chunk in chunks[:100]],
-    })
+        "summary": public_summary(job),
+    }
+
+
+@login_required
+def render_job_logs(request, job_id: int):
+    job = get_visible_job_or_404(request, job_id, include_logs=False)
+    stream = request.GET.get("stream", "stdout")
+    try:
+        after = int(request.GET["after"]) if "after" in request.GET else None
+        before = int(request.GET["before"]) if "before" in request.GET else None
+        page = request.GET.get("page")
+        if page is not None and page != "latest":
+            page = int(page)
+            if page < 1:
+                raise ValueError
+        if stream not in {"stdout", "stderr"} or sum(value is not None for value in (after, before, page)) > 1 or any(value is not None and value < 0 for value in (after, before)):
+            raise ValueError
+    except (ValueError, TypeError):
+        return JsonResponse({"error": "Invalid output stream or cursor."}, status=400)
+    response = JsonResponse(log_page(job, stream, after=after, before=before, page=page))
     response["Cache-Control"] = "no-store"
     return response
 

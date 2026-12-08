@@ -138,6 +138,8 @@ For template/style development, run `npm run watch:css` in another terminal (`np
 
 ## Configuration reference
 
+When upgrading to the job-output summary schema, stop the native render worker before running `python manage.py migrate`, then restart it with the updated code. An already running worker does not reload Python model changes. Existing output chunks are kept and summarized lazily when a job is opened. For local template/style work, hard-refresh the browser after rebuilding CSS.
+
 The app loads `.env` automatically. Existing process environment values take precedence. Relative filesystem paths resolve from the repository root.
 
 | Setting | Purpose / default |

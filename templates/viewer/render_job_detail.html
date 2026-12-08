@@ -20,7 +20,7 @@
   <section class="panel" id="render-job-state"
     data-extensions="{{ job.execution_snapshot.extensions.fingerprint }}"
     data-status-url="{% url 'render_job_status' job.id %}"
-    data-log-cursor="{{ last_log_id }}" data-active="{{ job_is_active|yesno:'true,false' }}">
+    data-logs-url="{% url 'render_job_logs' job.id %}" data-active="{{ job_is_active|yesno:'true,false' }}">
     <p class="muted">{{ render.project.name }} / {{ render.atlas.display_name }} / {{ render.display_name }}</p>
     {% if job.execution_snapshot.extensions %}<details class="mb-4"><summary class="cursor-pointer font-semibold">Frozen Rendering Extensions</summary><div class="mt-3">{% include "rendering_extensions/status.html" with extension_status=job.execution_snapshot.extensions only %}</div></details>{% endif %}
     <dl>
@@ -45,6 +45,16 @@
       <dt>Exit code</dt>
       <dd id="job-exit-code">{{ job.exit_code|default_if_none:"-" }}</dd>
     </dl>
+
+    <div class="job-progress-summary" aria-live="polite">
+      <div class="flex flex-wrap items-center justify-between gap-2"><span id="job-progress-label">{{ summary.progress.label }}</span><strong id="job-progress-percent">{% if summary.progress.percent != None %}{{ summary.progress.percent|floatformat:2 }}%{% endif %}</strong></div>
+      <progress id="job-progress-bar" class="progress progress-primary mt-3 w-full" max="100" {% if summary.progress.percent != None %}value="{{ summary.progress.percent }}"{% endif %}></progress>
+      <p id="job-progress-context" class="muted mt-2"></p>
+      <p id="job-progress-eta" class="muted"></p>
+    </div>
+    <div class="job-latest-summary"><div class="flex flex-wrap items-center justify-between gap-2"><h2 class="text-base">Latest output</h2><span id="job-latest-meta" class="muted">{% if summary.latest %}{{ summary.latest.stream }}{% endif %}</span></div>
+      <pre id="job-latest-line" class="job-latest-line">{{ summary.latest.line|default:"No output yet." }}</pre>
+    </div>
 
     <div id="job-command-panel" {% if not job.command %}hidden{% endif %}>
       <h2>{% icon "terminal" "icon-heading" %}Command</h2>
@@ -77,19 +87,40 @@
   </section>
 
   <section class="panel">
-    <h2>{% icon "scroll-text" "icon-heading" %}Logs</h2>
-    <div id="job-log-chunks">
-    {% for chunk in log_chunks %}
-      <article>
-        <strong>{{ chunk.stream }}</strong>
-        <span class="muted">{{ chunk.created_at }}</span>
-        <pre>{{ chunk.content }}</pre>
-      </article>
-    {% empty %}
-      <p id="job-no-logs" class="muted flex items-center gap-2">{% icon "file-x" %} No logs captured.</p>
-    {% endfor %}
+    <div class="card-body gap-4 p-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2>{% icon "scroll-text" "icon-heading" %}Output</h2>
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="join" role="group" aria-label="Output stream"><button class="btn btn-sm join-item" type="button" data-output-stream="stdout" aria-pressed="true">Stdout <span data-stream-count="stdout" class="badge badge-sm">0</span></button><button class="btn btn-sm join-item" type="button" data-output-stream="stderr" aria-pressed="false">Stderr <span data-stream-count="stderr" class="badge badge-sm">0</span></button></div>
+          <div class="join" role="group" aria-label="Output view"><button class="btn btn-sm join-item" type="button" data-output-mode="preview" aria-pressed="true">Preview</button><button class="btn btn-sm join-item" type="button" data-output-mode="scroll" aria-pressed="false">Scroll</button><button class="btn btn-sm join-item" type="button" data-output-mode="expand" aria-pressed="false">Expand</button></div>
+        </div>
+      </div>
+      <p id="job-output-mode-help" class="muted">First three lines and the latest line. Choose Scroll or Expand to read full output.</p>
+      <div id="job-output-preview" class="job-output-console">
+        <pre id="job-output-first" class="job-output-first">{% for line in summary.streams.stdout.first_lines %}{{ line }}{% if not forloop.last %}
+{% endif %}{% empty %}No stdout output yet.{% endfor %}</pre>
+        <p id="job-output-omitted" class="job-output-omitted" hidden></p><pre id="job-output-last" class="job-output-last" hidden></pre>
+      </div>
+      <div id="job-output-full" hidden>
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <span id="job-output-range" class="muted"></span>
+          <button class="btn btn-outline btn-sm hidden" type="button" id="job-output-bottom" hidden>{% icon "arrow-down-to-line" %} Jump to bottom</button>
+        </div>
+        <nav id="job-output-pagination" class="mb-3 hidden" aria-label="Output pages" hidden>
+          <p class="muted mb-2">Large output is split into pages to keep the browser responsive.</p>
+          <div class="flex flex-wrap items-center gap-2">
+            <button class="btn btn-outline btn-sm" type="button" id="job-output-first-page" aria-label="First output page" title="First page">{% icon "chevrons-left" %}</button>
+            <button class="btn btn-outline btn-sm" type="button" id="job-output-previous" aria-label="Previous output page" title="Previous page">{% icon "chevron-left" %}</button>
+            <span id="job-output-page-label" class="px-2 text-sm tabular-nums" aria-live="polite"></span>
+            <button class="btn btn-outline btn-sm" type="button" id="job-output-next" aria-label="Next output page" title="Next page">{% icon "chevron-right" %}</button>
+            <button class="btn btn-outline btn-sm" type="button" id="job-output-latest" aria-label="Latest output page" title="Latest page">{% icon "chevrons-right" %} Latest page</button>
+          </div>
+        </nav>
+        <pre id="job-output-text" class="job-output-console job-output-scroll" tabindex="0" aria-label="Full output"></pre>
+      </div>
+      <p id="job-output-error" class="text-error" hidden>Could not load output. Try again.</p>
+      <p id="job-log-connection" class="muted" hidden>Live updates interrupted. Retrying...</p>
     </div>
-    <p id="job-log-connection" class="muted" hidden>Live updates interrupted. Retrying...</p>
   </section>
 
   <section class="panel">
@@ -102,5 +133,7 @@
       {% endfor %}
     </ul>
   </section>
+  {{ initial_status|json_script:"job-initial-state" }}
+  <script src="{% static 'js/render_job_output.js' %}" defer></script>
   <script src="{% static 'js/render_job_detail.js' %}" defer></script>
 {% endblock %}
